@@ -1,0 +1,182 @@
+:root {
+  --bg: #f6f3ee;
+  --panel: #ffffff;
+  --ink: #2b2d42;
+  --muted: #6c6f80;
+  --accent: #2a9d8f;
+  --accent-dark: #21867a;
+  --error: #c0392b;
+  --error-bg: #fdecea;
+  --border: #e4dfd6;
+  --radius: 14px;
+  font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px 16px 16px;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.brand {
+  margin: 0;
+  font-size: 1.4rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.brand-mark {
+  color: var(--accent);
+}
+
+.run {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 20px;
+  border: none;
+  border-radius: 999px;
+  background: var(--accent);
+  color: #fff;
+  font: inherit;
+  font-size: 1.05rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: 0 2px 0 var(--accent-dark);
+  transition: transform 0.05s, background 0.15s;
+}
+
+.run:hover {
+  background: var(--accent-dark);
+}
+
+.run:active {
+  transform: translateY(2px);
+  box-shadow: none;
+}
+
+.run kbd {
+  font: inherit;
+  font-size: 0.75rem;
+  font-weight: 500;
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.workspace {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(260px, 2fr) 3fr;
+  gap: 12px;
+}
+
+.pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.pane-title {
+  padding: 8px 14px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border);
+}
+
+#editor {
+  flex: 1;
+  width: 100%;
+  padding: 14px;
+  border: none;
+  resize: none;
+  outline: none;
+  font-family: ui-monospace, 'Cascadia Code', 'Fira Code', Menlo, Consolas, monospace;
+  font-size: 1.05rem;
+  line-height: 1.6;
+  color: var(--ink);
+  background: transparent;
+  tab-size: 2;
+}
+
+#canvas {
+  flex: 1;
+  width: 100%;
+  min-height: 0;
+  display: block;
+  background-color: #fff;
+  background-image: radial-gradient(circle, #e9e4da 1px, transparent 1px);
+  background-size: 24px 24px;
+  background-position: center;
+}
+
+.status {
+  padding: 10px 14px;
+  border-radius: var(--radius);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  min-height: 2.6em;
+  /* A long error message scrolls inside the status line instead of taking the height the
+     canvas needs: at most a few lines, and never more than a quarter of the screen. */
+  flex: none;
+  max-height: min(7.5em, 25vh);
+  overflow-y: auto;
+  /* A long unknown word in an error message must wrap, not widen the page. */
+  overflow-wrap: anywhere;
+}
+
+.status.error {
+  color: var(--error);
+  background: var(--error-bg);
+  border-color: #f5c6c0;
+  font-weight: 600;
+}
+
+@media (max-width: 720px) {
+  /* Stacked panes need more height than a short phone screen has: let the page grow and
+     scroll instead of squeezing the workspace under the status line. The rows have fixed
+     sizes, so the canvas size never depends on its own pixel buffer. */
+  html,
+  body {
+    height: auto;
+  }
+
+  body {
+    min-height: 100vh;
+    min-height: 100dvh;
+  }
+
+  .workspace {
+    flex: 1 0 auto;
+    grid-template-columns: 1fr;
+    grid-template-rows: max(160px, 30vh) max(300px, 50vh);
+  }
+}

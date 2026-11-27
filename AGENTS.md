@@ -1,4 +1,79 @@
-# Notes for agents
+# AGENTS.md
+
+vibed-logo: a Logo for children in the browser, Hungarian and English. Read `PRD.md` for
+the product; this file is how to work on the code.
+
+## Commands
+
+- `node --test` runs every test (Node 22+). `node --test test/<file>.test.js` runs one file.
+- `python3 -m http.server` serves the app at <http://localhost:8000>.
+
+## Architecture
+
+```
+source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, segments, error }
+                         ▲               │                      │
+                    commands.js      turtle.js              render.js ─► <canvas>
+```
+
+- `src/lexer.js`: `tokenize(source)` makes `number`, `word`, `[` and `]` tokens, each with
+  `line` and `col` (1-based). `;` starts a comment to the end of the line; LF, CRLF and CR
+  all end a line. A word is read whole, then classified: `10`, `-10`, `.5` are numbers,
+  `10fd` is a word. The source is scanned by Unicode code point: columns count code points,
+  and an emoji is one character.
+- `src/parser.js`: tokens to `call` / `number` / `list` nodes, using the command table for
+  arities. Syntax errors are thrown here, so nothing runs.
+- `src/interpreter.js`: `run(source, { bounds })` returns `{ turtle, segments, error }`,
+  never throws for user mistakes. Input types are checked here, at run time. `bounds` is
+  `{ width, height }` of the fence (see Rules); without it the turtle is not fenced.
+- `src/commands.js`: the command table, `foldName()` and `lookup()`.
+- `src/turtle.js`: turtle state and moves. `src/errors.js`: `LogoError` and its messages.
+- `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports
+  `init(document, window)`, called from `index.html`; `render(canvas, result, size, dpr)`
+  gets the canvas CSS size and the pixel ratio passed in, so neither reads DOM globals.
+  It scales each axis by the rounded backing-buffer size over the CSS size, not by `dpr`.
+
+## Rules
+
+- `src/commands.js` is the single source of truth for primitives: names in both languages,
+  typed inputs, `outputs`, `doc` in both languages, `example` in both languages
+  (`{ en, hu }`, each using only that language's names), `run`. No command name is
+  hard-coded anywhere else, not even in `index.html` (the starter program comes from the
+  table).
+- Names are looked up through `foldName()` (NFD, combining marks dropped, lower case), so
+  matching is case- and accent-insensitive. No two primitives may fold to the same name.
+- Everything except `render.js` and `app.js` is pure: no DOM, no globals, runs in Node.
+- User mistakes are `LogoError(code, params, line, col)`, never plain `Error`s. Each code
+  has a message in `src/errors.js`. A syntax error draws nothing; a runtime error keeps
+  what was drawn before it.
+- Logo coordinates: origin in the centre, y grows upwards, heading 0 is north and grows
+  clockwise, in degrees. One turtle step is one CSS pixel.
+- A segment is `{ x1, y1, x2, y2 }` in Logo coordinates; later pen state is added as extra
+  fields on the segment.
+- Relative paths only (the site is served from the repo root on GitHub Pages and the repo
+  will move to another account).
+- No dependencies and no build step.
+- Red-green TDD. Test through `run()` and `tokenize()`, asserting on segments, turtle
+  state and error codes, never on pixels or private helpers. Every command `example` must
+  be non-empty, use that command by a name of its language and run without errors; a new
+  command also adds what its example must do to `exampleShows`, and its id and names to
+  the exact primitive list, both in `test/commands.test.js`. The page wiring is smoke-tested in
+  `test/app.test.js` with a hand-made fake DOM and canvas (no jsdom, no browser).
+- A command reports its own runtime mistakes as `LogoError`s without a position; the
+  interpreter fills in the position of the call. Movement never rounds coordinates, and a
+  distance or end point that is not a finite number is `numberTooBig`.
+- The fence is the edge of the visible canvas: `app.js` passes the canvas CSS size as
+  `run(source, { bounds: { width, height } })`, centred on the origin, and reruns the last
+  run program with the new bounds when the canvas is resized. The size is the exact one
+  from `getBoundingClientRect()`, never the rounded `clientWidth`/`clientHeight`, and the
+  same size goes to `render()`. The turtle's centre may go
+  right up to the edge (half of its drawing sticks out). A move that would cross the edge
+  stops on it along its heading, drawing up to it, with no error, and the program goes on;
+  a move from the edge outwards records a zero-length segment there. Every movement
+  primitive goes through `forward()` in `src/turtle.js`, which applies the fence.
+- Fence tests go through `run()`. Only headings no command can set yet are tested on
+  `forward()` directly, in `test/turtle.test.js`; once turning commands exist (issue #3),
+  these cases move to `run()` tests and `test/turtle.test.js` goes away.
 
 ## Language reference
 

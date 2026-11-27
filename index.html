@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="hu">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>vibed-logo</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <header class="topbar">
+      <h1 class="brand"><span class="brand-mark" aria-hidden="true">▲</span> vibed-logo</h1>
+      <button id="run" class="run" type="button" title="Ctrl+Enter">
+        Futtatás <kbd>Ctrl+Enter</kbd>
+      </button>
+    </header>
+
+    <main class="workspace">
+      <section class="pane editor-pane">
+        <label for="editor" class="pane-title">Program</label>
+        <textarea
+          id="editor"
+          spellcheck="false"
+          autocapitalize="off"
+          autocomplete="off"
+          autocorrect="off"
+        ></textarea>
+      </section>
+
+      <section class="pane canvas-pane">
+        <span class="pane-title">Rajz</span>
+        <canvas id="canvas" aria-label="A teknőc rajza"></canvas>
+      </section>
+    </main>
+
+    <footer id="status" class="status" role="status" aria-live="polite">
+      Írj egy programot, majd nyomd meg a Futtatás gombot!
+    </footer>
+
+    <script type="module">
+      import { init } from './src/app.js';
+      init(document, window);
+    </script>
+  </body>
+</html>

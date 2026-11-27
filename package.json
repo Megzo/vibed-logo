@@ -1,0 +1,11 @@
+{
+  "name": "vibed-logo",
+  "version": "0.1.0",
+  "description": "A Logo in the browser for children, in Hungarian and English",
+  "type": "module",
+  "private": true,
+  "license": "MIT",
+  "scripts": {
+    "test": "node --test"
+  }
+}

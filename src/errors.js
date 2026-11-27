@@ -1,0 +1,27 @@
+// User mistakes are LogoErrors: a stable `code`, the `params` the message needs, and the
+// position (`line`, `col`, both 1-based) of the token that caused them.
+
+const messages = {
+  unexpectedChar: ({ char }) => `I don't understand the character "${char}".`,
+  unknownCommand: ({ name }) => `I don't know how to ${name}.`,
+  notEnoughInputs: ({ name }) => `${name} needs more inputs.`,
+  noCommand: ({ value }) => `You gave me ${value}, but you didn't say what to do with it.`,
+  notAReporter: ({ name }) => `${name} doesn't give back a value, so it can't be an input.`,
+  wrongInputType: ({ name, value, expected }) =>
+    `${name} needs a ${expected} as input, but got ${value}.`,
+  numberTooBig: () => 'That number is too big for me.',
+  unmatchedBracket: ({ bracket }) =>
+    bracket === '[' ? 'This [ is never closed with a ].' : 'This ] has no [ to close.',
+};
+
+export class LogoError extends Error {
+  constructor(code, params = {}, line = null, col = null) {
+    const message = messages[code] ? messages[code](params) : code;
+    super(message);
+    this.name = 'LogoError';
+    this.code = code;
+    this.params = params;
+    this.line = line;
+    this.col = col;
+  }
+}

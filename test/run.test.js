@@ -1,0 +1,208 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { run } from '../src/interpreter.js';
+
+test('an empty program draws nothing and leaves the turtle at home', () => {
+  const result = run('');
+  assert.equal(result.error, null);
+  assert.deepEqual(result.segments, []);
+  assert.equal(result.turtle.x, 0);
+  assert.equal(result.turtle.y, 0);
+  assert.equal(result.turtle.heading, 0);
+});
+
+test('fd 100 draws one segment from (0, 0) to (0, 100)', () => {
+  const result = run('fd 100');
+  assert.equal(result.error, null);
+  assert.equal(result.segments.length, 1);
+  const [segment] = result.segments;
+  assert.deepEqual(
+    { x1: segment.x1, y1: segment.y1, x2: segment.x2, y2: segment.y2 },
+    { x1: 0, y1: 0, x2: 0, y2: 100 },
+  );
+  assert.equal(result.turtle.x, 0);
+  assert.equal(result.turtle.y, 100);
+  assert.equal(result.turtle.heading, 0);
+});
+
+test('FD 50 előre 30 e 20 elöre 1 elore 1 draws five segments', () => {
+  const result = run('FD 50 előre 30 e 20 elöre 1 elore 1');
+  assert.equal(result.error, null);
+  assert.equal(result.segments.length, 5);
+  assert.equal(result.turtle.y, 102);
+});
+
+test('names match in both languages, case- and accent-insensitively', () => {
+  for (const name of ['ELŐRE', 'Forward', 'FORWARD', 'E', 'Fd']) {
+    const result = run(`${name} 7`);
+    assert.equal(result.error, null, name);
+    assert.equal(result.segments.length, 1, name);
+    assert.equal(result.turtle.y, 7, name);
+  }
+});
+
+test('an unknown command is a syntax error: its line is reported and nothing is drawn', () => {
+  const result = run('fd 10\nfoo 5');
+  assert.equal(result.error.code, 'unknownCommand');
+  assert.equal(result.error.params.name, 'foo');
+  assert.equal(result.error.line, 2);
+  assert.equal(result.error.col, 1);
+  assert.deepEqual(result.segments, []);
+});
+
+test('a command without its input is notEnoughInputs', () => {
+  const result = run('fd 10\nfd');
+  assert.equal(result.error.code, 'notEnoughInputs');
+  assert.equal(result.error.params.name, 'fd');
+  assert.equal(result.error.line, 2);
+  assert.deepEqual(result.segments, []);
+});
+
+test('a bare value with no command is noCommand', () => {
+  const result = run('fd 10\n  100');
+  assert.equal(result.error.code, 'noCommand');
+  assert.equal(result.error.params.value, '100');
+  assert.equal(result.error.line, 2);
+  assert.equal(result.error.col, 3);
+  assert.deepEqual(result.segments, []);
+});
+
+test('a command that outputs nothing used as an input is notAReporter', () => {
+  const result = run('fd fd 10');
+  assert.equal(result.error.code, 'notAReporter');
+  assert.equal(result.error.params.name, 'fd');
+  assert.equal(result.error.line, 1);
+  assert.equal(result.error.col, 4);
+  assert.deepEqual(result.segments, []);
+});
+
+test('a list given to a command that needs a number is wrongInputType, after what was drawn', () => {
+  const result = run('fd 10\nfd [20]');
+  assert.equal(result.error.code, 'wrongInputType');
+  assert.equal(result.error.params.name, 'fd');
+  assert.equal(result.error.params.value, '[20]');
+  assert.equal(result.error.params.expected, 'number');
+  assert.equal(result.error.line, 2);
+  assert.equal(result.error.col, 4);
+  assert.equal(result.segments.length, 1);
+});
+
+test('a bare list is noCommand; an unclosed or stray bracket is unmatchedBracket', () => {
+  assert.equal(run('[fd 10]').error.code, 'noCommand');
+  assert.equal(run('[fd 10]').error.params.value, '[fd 10]');
+  assert.equal(run('fd [10').error.code, 'unmatchedBracket');
+  assert.equal(run('fd 10 ]').error.code, 'unmatchedBracket');
+  assert.deepEqual(run('fd 10 ]').segments, []);
+});
+
+test('an unexpected character is reported by run() and nothing is drawn', () => {
+  const result = run('fd 10\nfd @');
+  assert.equal(result.error.code, 'unexpectedChar');
+  assert.equal(result.error.line, 2);
+  assert.deepEqual(result.segments, []);
+});
+
+test('fd -10 moves backwards and fd .5 moves half a step', () => {
+  const back = run('fd -10');
+  assert.equal(back.error, null);
+  assert.deepEqual(back.segments, [{ x1: 0, y1: 0, x2: 0, y2: -10 }]);
+  assert.equal(back.turtle.y, -10);
+
+  const half = run('fd .5 fd -.25 fd 2.');
+  assert.equal(half.error, null);
+  assert.equal(half.segments.length, 3);
+  assert.equal(half.turtle.y, 2.25);
+});
+
+test('fd 10fd 20 is one unknown word, not two moves', () => {
+  const result = run('fd 10fd 20');
+  assert.equal(result.error.code, 'unknownCommand');
+  assert.equal(result.error.params.name, '10fd');
+  assert.equal(result.error.col, 4);
+  assert.deepEqual(result.segments, []);
+});
+
+test('a long chain of fd as inputs is notAReporter, not a stack overflow', () => {
+  const result = run('fd '.repeat(200000) + '10');
+  assert.equal(result.error.code, 'notAReporter');
+  assert.equal(result.error.line, 1);
+  assert.equal(result.error.col, 4);
+  assert.deepEqual(result.segments, []);
+});
+
+test('tiny and huge finite distances are kept exactly', () => {
+  const tiny = run('fd 0.0000000001');
+  assert.equal(tiny.error, null);
+  assert.equal(tiny.turtle.y, 1e-10);
+  assert.equal(tiny.segments[0].y2, 1e-10);
+
+  const huge = run('fd 1' + '0'.repeat(300));
+  assert.equal(huge.error, null);
+  assert.equal(huge.turtle.y, 1e300);
+  assert.equal(huge.turtle.x, 0);
+});
+
+test('a distance too big to represent is numberTooBig, nothing is drawn for it', () => {
+  const result = run('fd 10\nfd 1' + '0'.repeat(400));
+  assert.equal(result.error.code, 'numberTooBig');
+  assert.equal(result.error.line, 2);
+  assert.equal(result.error.col, 1);
+  assert.equal(result.segments.length, 1);
+  assert.equal(result.turtle.y, 10);
+  assert.ok(Number.isFinite(result.turtle.x));
+});
+
+test('a move whose end point is too far to represent is numberTooBig', () => {
+  const big = '1' + '0'.repeat(308);
+  const result = run(`fd ${big}\nfd ${big}`);
+  assert.equal(result.error.code, 'numberTooBig');
+  assert.equal(result.error.line, 2);
+  assert.equal(result.segments.length, 1);
+  assert.equal(result.turtle.y, 1e308);
+});
+
+// The fence: with bounds, the turtle stops at the edge of the visible canvas.
+const bounds = { width: 300, height: 200 };
+
+test('without bounds the turtle is not fenced in', () => {
+  const result = run('fd 1000');
+  assert.equal(result.error, null);
+  assert.deepEqual(result.segments, [{ x1: 0, y1: 0, x2: 0, y2: 1000 }]);
+});
+
+test('a move past the top or bottom edge stops at the edge, and the program goes on', () => {
+  const up = run('fd 1000\nfd -30', { bounds });
+  assert.equal(up.error, null);
+  assert.deepEqual(up.segments, [
+    { x1: 0, y1: 0, x2: 0, y2: 100 },
+    { x1: 0, y1: 100, x2: 0, y2: 70 },
+  ]);
+  assert.equal(up.turtle.y, 70);
+
+  const down = run('fd -1000', { bounds });
+  assert.equal(down.error, null);
+  assert.deepEqual(down.segments, [{ x1: 0, y1: 0, x2: 0, y2: -100 }]);
+  assert.deepEqual([down.turtle.x, down.turtle.y], [0, -100]);
+});
+
+test('a huge finite move is fenced, not numberTooBig', () => {
+  const result = run(`fd 1${'0'.repeat(308)}\nfd 1${'0'.repeat(308)}`, { bounds });
+  assert.equal(result.error, null);
+  assert.equal(result.turtle.y, 100);
+});
+
+test('a move that ends exactly on the edge is kept whole', () => {
+  const result = run('fd 60 fd 40', { bounds });
+  assert.deepEqual(result.segments[1], { x1: 0, y1: 60, x2: 0, y2: 100 });
+  assert.equal(result.turtle.y, 100);
+});
+
+test('a move from the edge outwards is a zero-length segment at the edge', () => {
+  const result = run('fd 100 fd 5 fd 7', { bounds });
+  assert.equal(result.error, null);
+  assert.deepEqual(result.segments.slice(1), [
+    { x1: 0, y1: 100, x2: 0, y2: 100 },
+    { x1: 0, y1: 100, x2: 0, y2: 100 },
+  ]);
+  assert.equal(result.turtle.y, 100);
+});
