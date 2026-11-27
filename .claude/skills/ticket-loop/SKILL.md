@@ -16,8 +16,9 @@ stops you.
   first prompt. If you are not sure, ask once, then go.
 - `git status` is clean, you are on `main`, and `git pull --ff-only` succeeds.
 - `gh auth status` works and `codex --version` runs.
-- These labels exist (create the missing ones with `gh label create`): `ready`,
-  `in-progress`, `needs-human`.
+- These labels exist: `ready`, `in-progress`, `needs-human`. Create the missing ones with
+  `gh label create`, or on an old `gh` without it:
+  `gh api repos/{owner}/{repo}/labels -f name=<label> -f color=<hex>`.
 - The owner: `OWNER=$(gh repo view --json owner -q .owner.login)`.
 
 ## Which issue is next
