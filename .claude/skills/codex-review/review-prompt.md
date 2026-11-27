@@ -20,7 +20,12 @@ Do not edit any file.
    unless the PRD says otherwise), crashes on bad input, errors that are plain `Error`s
    instead of `LogoError`s.
 3. **Tests.** They test behaviour through public interfaces, would fail if the feature
-   broke, and no existing test was deleted, skipped or weakened.
+   broke in a realistic way (the kind of mistake a later change could plausibly make), and
+   no existing test was deleted, skipped or weakened. Do not hunt for contrived edits that
+   keep the suite green (an invisible arrow, a truncated licence, an extra media query
+   that undoes the layout): a test gap is only a blocker or major when a plausible bug
+   would slip through. Contrived gaps are minor at most. Tests of static files (CSS, HTML,
+   config, docs) should check what the issue asks for, not every way the file could break.
 4. **Project rules.** Command names only in the command table, both languages for every
    primitive, accent- and case-insensitive names, no dependencies or build step, relative
    paths, pure modules stay free of the DOM.
@@ -34,9 +39,11 @@ One finding per line:
 
 `[blocker|major|minor] path:line — the problem — the fix you suggest`
 
-- blocker: wrong behaviour, a missing acceptance item, a broken or weakened test.
+- blocker: wrong behaviour, a missing acceptance item, a broken or weakened test, a test
+  that misses a plausible bug in the feature it covers.
 - major: a real bug in an edge case, a broken project rule.
-- minor: everything else worth fixing.
+- minor: everything else worth fixing, including test gaps that only contrived edits get
+  through.
 
 If there are no findings, write `No findings.`
 
