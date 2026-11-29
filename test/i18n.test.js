@@ -1,0 +1,68 @@
+// The UI strings: every key in both languages, and the Logo language itself does not
+// depend on the UI language.
+
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { commands } from '../src/commands.js';
+import { defaultLanguage, languages, strings, translate } from '../src/i18n.js';
+import { run } from '../src/interpreter.js';
+
+test('the UI languages are Hungarian and English, Hungarian by default', () => {
+  assert.deepEqual(languages, ['hu', 'en']);
+  assert.equal(defaultLanguage, 'hu');
+  assert.deepEqual(Object.keys(strings).sort(), [...languages].sort());
+});
+
+test('every UI string has the same keys in both languages, none of them empty', () => {
+  const keys = (lang) => Object.keys(strings[lang]).sort();
+  assert.ok(keys('hu').length > 0);
+  assert.deepEqual(keys('en'), keys('hu'));
+  for (const lang of languages) {
+    for (const [key, value] of Object.entries(strings[lang])) {
+      assert.equal(typeof value, 'string', `${lang}.${key}`);
+      assert.notEqual(value.trim(), '', `${lang}.${key}`);
+    }
+  }
+});
+
+test('translate() fills in the parameters of a string', () => {
+  assert.equal(translate('hu', 'errorAt', { line: 2 }), '2. sor: ');
+  assert.equal(translate('en', 'errorAt', { line: 2 }), 'Line 2: ');
+  assert.equal(translate('en', 'done'), 'Done.');
+});
+
+// Equivalent programs, each written once with the English and once with the Hungarian
+// names, together using every name of every command. A new command adds its pairs here.
+const programPairs = [
+  ['forward 50', 'előre 50'],
+  ['fd 30\nfd -10', 'e 30\ne -10'],
+  ['FORWARD 20 fd 5', 'ELŐRE 20 e 5'],
+];
+
+test('the program pairs use every name of every command', () => {
+  const words = (programs) => new Set(programs.join(' ').toLowerCase().split(/\s+/));
+  for (const lang of ['en', 'hu']) {
+    const used = words(programPairs.map((pair) => pair[lang === 'en' ? 0 : 1]));
+    for (const command of commands) {
+      for (const name of command.names[lang]) assert.ok(used.has(name), `${lang} name ${name} is used`);
+    }
+  }
+});
+
+test('run() gives the same result for an English and a Hungarian program, whatever the UI language', () => {
+  // run() takes no language: the interpreter does not know about the UI at all.
+  for (const file of ['interpreter.js', 'parser.js', 'lexer.js', 'commands.js', 'turtle.js']) {
+    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    assert.doesNotMatch(source, /i18n/, `src/${file} does not depend on the UI strings`);
+  }
+  const bounds = { width: 300, height: 200 };
+  for (const [en, hu] of programPairs) {
+    const result = run(en, { bounds });
+    assert.equal(result.error, null, en);
+    assert.ok(result.segments.length > 0, en);
+    assert.deepEqual(run(hu, { bounds }), result, `${en} / ${hu}`);
+    // Both keyword sets in one program.
+    assert.deepEqual(run(`${hu}\n${en}`, { bounds }), run(`${en}\n${en}`, { bounds }));
+  }
+});

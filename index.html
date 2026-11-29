@@ -3,21 +3,29 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>vibed-logo</title>
+    <!-- Every UI string comes from src/i18n.js: a data-i18n element gets the text of its
+         key, data-i18n-aria-label and data-i18n-title fill those attributes. -->
+    <title data-i18n="pageTitle"></title>
     <link rel="icon" href="data:," />
     <link rel="stylesheet" href="style.css" />
   </head>
   <body>
     <header class="topbar">
-      <h1 class="brand"><span class="brand-mark" aria-hidden="true">▲</span> vibed-logo</h1>
-      <button id="run" class="run" type="button" title="Ctrl+Enter">
-        Futtatás <kbd>Ctrl+Enter</kbd>
-      </button>
+      <h1 class="brand"><span class="brand-mark" aria-hidden="true">▲</span> <span data-i18n="brand"></span></h1>
+      <div class="topbar-actions">
+        <div class="lang-switch" role="group" data-i18n-aria-label="languageSwitch">
+          <button type="button" data-lang="hu"></button>
+          <button type="button" data-lang="en"></button>
+        </div>
+        <button id="run" class="run" type="button" data-i18n-title="runShortcut">
+          <span data-i18n="run"></span> <kbd data-i18n="runShortcut"></kbd>
+        </button>
+      </div>
     </header>
 
     <main class="workspace">
       <section class="pane editor-pane">
-        <label for="editor" class="pane-title">Program</label>
+        <label for="editor" class="pane-title" data-i18n="editorTitle"></label>
         <textarea
           id="editor"
           spellcheck="false"
@@ -28,14 +36,12 @@
       </section>
 
       <section class="pane canvas-pane">
-        <span class="pane-title">Rajz</span>
-        <canvas id="canvas" aria-label="A teknőc rajza"></canvas>
+        <span class="pane-title" data-i18n="canvasTitle"></span>
+        <canvas id="canvas" data-i18n-aria-label="canvasLabel"></canvas>
       </section>
     </main>
 
-    <footer id="status" class="status" role="status" aria-live="polite">
-      Írj egy programot, majd nyomd meg a Futtatás gombot!
-    </footer>
+    <footer id="status" class="status" role="status" aria-live="polite"></footer>
 
     <script type="module">
       import { init } from './src/app.js';

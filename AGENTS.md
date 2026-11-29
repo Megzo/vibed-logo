@@ -27,6 +27,7 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   never throws for user mistakes. Input types are checked here, at run time. `bounds` is
   `{ width, height }` of the fence (see Rules); without it the turtle is not fenced.
 - `src/commands.js`: the command table, `foldName()` and `lookup()`.
+- `src/i18n.js`: the UI strings in both languages and `translate(lang, key, params)`.
 - `src/turtle.js`: turtle state and moves. `src/errors.js`: `LogoError` and its messages.
 - `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports
   `init(document, window)`, called from `index.html`; `render(canvas, result, size, dpr)`
@@ -50,6 +51,11 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   clockwise, in degrees. One turtle step is one CSS pixel.
 - A segment is `{ x1, y1, x2, y2 }` in Logo coordinates; later pen state is added as extra
   fields on the segment.
+- Every UI string lives in `src/i18n.js`, keyed, with the same keys in `hu` and `en`.
+  `index.html` has no text of its own: an element marked `data-i18n="key"` gets the string
+  as its text, `data-i18n-aria-label` / `data-i18n-title` fill those attributes, and `app.js`
+  says everything else through `translate()`. The UI language (default `hu`, stored in
+  `localStorage`) never reaches `run()`: both keyword sets always work.
 - Relative paths only (the site is served from the repo root on GitHub Pages and the repo
   will move to another account).
 - No dependencies and no build step.
@@ -57,8 +63,10 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   state and error codes, never on pixels or private helpers. Every command `example` must
   be non-empty, use that command by a name of its language and run without errors; a new
   command also adds what its example must do to `exampleShows`, and its id and names to
-  the exact primitive list, both in `test/commands.test.js`. The page wiring is smoke-tested in
-  `test/app.test.js` with a hand-made fake DOM and canvas (no jsdom, no browser).
+  the exact primitive list, both in `test/commands.test.js`, and an equivalent English and
+  Hungarian program using its names to `programPairs` in `test/i18n.test.js`. The page
+  wiring is smoke-tested in `test/app.test.js` with a hand-made fake DOM and canvas (no
+  jsdom, no browser).
 - A command reports its own runtime mistakes as `LogoError`s without a position; the
   interpreter fills in the position of the call. Movement never rounds coordinates, and a
   distance or end point that is not a finite number is `numberTooBig`.

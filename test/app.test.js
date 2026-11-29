@@ -7,6 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { init } from '../src/app.js';
 import { commands } from '../src/commands.js';
+import { languages, strings } from '../src/i18n.js';
 
 function fakeContext(calls) {
   // Records every method call as [name, ...args] and every property set as ['set', name, value].
@@ -22,7 +23,31 @@ function fakeContext(calls) {
   );
 }
 
-function fakePage({ editorText = '', dpr = 2, width = 300, height = 200 } = {}) {
+const pageUrl = new URL('../index.html', import.meta.url);
+const shippedHtml = () => activeMarkup(readFileSync(pageUrl, 'utf8'));
+
+// Every start tag of a page, with its closing tag when the element is empty in the markup.
+const startTags = /<([a-zA-Z][\w-]*)\b([^>]*)>(<\/\1>)?/g;
+
+// Whether the fake page makes an element for a start tag with these attributes: it has an
+// id, or it is marked for a UI string or a language.
+const isWired = (attrs) => 'id' in attrs || Object.keys(attrs).some((name) => /^data-(i18n|lang)\b/.test(name));
+
+// A localStorage, kept across page loads when the same one is passed to fakePage() again.
+function fakeStorage(items = {}) {
+  return {
+    items,
+    getItem: (key) => (key in items ? items[key] : null),
+    setItem: (key, value) => {
+      items[key] = String(value);
+    },
+  };
+}
+
+// The shipped index.html as a fake DOM: an element for every start tag with an id or a
+// UI-string or language marker, with its attributes, in markup order.
+function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage = fakeStorage() } = {}) {
+  const html = shippedHtml();
   const calls = [];
   const document = {
     listeners: {},
@@ -34,6 +59,14 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200 } = {}) 
   function element(props) {
     return {
       listeners: {},
+      attrs: {},
+      textContent: '',
+      getAttribute(name) {
+        return name in this.attrs ? this.attrs[name] : null;
+      },
+      setAttribute(name, value) {
+        this.attrs[name] = String(value);
+      },
       addEventListener(type, listener) {
         (this.listeners[type] ??= []).push(listener);
       },
@@ -56,28 +89,44 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200 } = {}) 
     };
   }
 
+  // One entry per start tag of the markup: its element, or null if it is not wired.
+  const tags = [...html.matchAll(startTags)].map(([, tag, rest]) => {
+    const attrs = attributes(`<${tag}${rest}>`);
+    return isWired(attrs) ? element({ tag: tag.toLowerCase(), attrs }) : null;
+  });
+  const wired = tags.filter(Boolean);
+  const byId = Object.fromEntries(wired.filter((el) => 'id' in el.attrs).map((el) => [el.attrs.id, el]));
+
   const classes = new Set();
-  const elements = {
-    editor: element({ value: editorText }),
-    run: element({}),
-    canvas: fakeCanvas(element({}), { width, height }, calls),
-    status: element({
-      textContent: 'Írj egy programot!',
-      classList: {
-        toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)),
-        contains: (name) => classes.has(name),
-      },
-    }),
-  };
+  if (byId.editor) byId.editor.value = editorText;
+  if (byId.canvas) fakeCanvas(byId.canvas, { width, height }, calls);
+  if (byId.status) {
+    byId.status.textContent = 'Írj egy programot!';
+    byId.status.classList = {
+      toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)),
+      contains: (name) => classes.has(name),
+    };
+  }
   const body = element({});
   document.body = body;
-  document.getElementById = (id) => elements[id] ?? null;
+  document.documentElement = { lang: attributes(html.match(/<html\b[^>]*>/i)[0]).lang };
+  document.getElementById = (id) => byId[id] ?? null;
+  // Only attribute selectors such as '[data-i18n], [data-lang]'.
+  document.querySelectorAll = (selectors) => {
+    const names = selectors.split(',').map((selector) => {
+      const name = selector.trim().match(/^\[([\w-]+)\]$/)?.[1];
+      assert.ok(name, `the fake page supports the selector ${selector}`);
+      return name;
+    });
+    return wired.filter((el) => names.some((name) => name in el.attrs));
+  };
 
   const observers = [];
   // Every media query asked for, with its 'change' listeners and whether they are once-only.
   const mediaQueries = [];
   const window = {
     devicePixelRatio: dpr,
+    localStorage: storage,
     matchMedia(query) {
       const mql = {
         media: query,
@@ -109,7 +158,20 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200 } = {}) 
     },
   };
 
-  return { document, window, body, ...elements, calls, observers, mediaQueries };
+  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries };
+}
+
+// The markup as the page shows it now: every wired element with its current attributes,
+// and the current text of each one that is empty in index.html.
+function shownMarkup(page) {
+  const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+  let i = 0;
+  return page.html.replace(startTags, (match, tag, _, close) => {
+    const el = page.tags[i++];
+    if (!el) return match;
+    const attrs = Object.entries(el.attrs).map(([name, value]) => ` ${name}="${escape(value)}"`);
+    return `<${tag}${attrs.join('')}>${close ? escape(el.textContent) + close : ''}`;
+  });
 }
 
 // A canvas whose CSS size is `size` ({ width, height }, possibly fractional; tests change it
@@ -553,25 +615,286 @@ test('the shipped index.html links files that exist and its entry script wires u
   assert.equal(page.status.textContent, 'Kész.');
 });
 
+// The visible strings of the page as shown, from its markup.
+function visibleStrings(html) {
+  const tag = (re) => html.match(re)?.[0] ?? '';
+  return {
+    title: html.match(/<title\b[^>]*>([^<]*)<\/title>/)?.[1].trim(),
+    // The page heading: the turtle mark and the app name.
+    brand: textOf(html, '[^>]*\\bclass="brand"'),
+    run: textOf(html, '[^>]*\\bid="run"'),
+    // The Run button's tooltip: its keyboard shortcut.
+    runTitle: attributes(tag(/<button\b[^>]*\bid="run"[^>]*>/)).title,
+    // The accessible name of the language switch's group.
+    languageSwitchLabel: attributes(tag(/<[a-z]+\b[^>]*\brole="group"[^>]*>/))['aria-label'],
+    paneTitles: [...html.matchAll(/<(\w+)\b[^>]*\bclass="[^"]*\bpane-title\b[^"]*"[^>]*>([^<]*)<\/\1>/g)].map(
+      ([, , text]) => text.trim(),
+    ),
+    canvasLabel: attributes(tag(/<canvas\b[^>]*>/))['aria-label'],
+    status: textOf(html, '[^>]*\\bid="status"'),
+  };
+}
+
 test('the shipped page is in Hungarian', () => {
-  const html = activeMarkup(readFileSync(new URL('../index.html', import.meta.url), 'utf8'));
-  const [htmlTag] = html.match(/<html\b[^>]*>/i) ?? [];
+  const page = fakePage();
+  init(page.document, page.window);
+  const [htmlTag] = page.html.match(/<html\b[^>]*>/i) ?? [];
   assert.ok(htmlTag, 'index.html has an <html> tag');
   assert.equal(attributes(htmlTag).lang, 'hu');
+  assert.equal(page.document.documentElement.lang, 'hu');
 
+  const shown = visibleStrings(shownMarkup(page));
+  assert.equal(shown.title, 'vibed-logo – Logo gyerekeknek');
+  assert.equal(shown.brand, '▲ vibed-logo');
   // The Run button says "Futtatás", followed by its keyboard shortcut.
-  assert.equal(textOf(html, '[^>]*\\bid="run"'), 'Futtatás Ctrl+Enter');
-  const paneTitles = [...html.matchAll(/<(\w+)\b[^>]*\bclass="[^"]*\bpane-title\b[^"]*"[^>]*>([^<]*)<\/\1>/g)];
+  assert.equal(shown.run, 'Futtatás Ctrl+Enter');
+  assert.equal(shown.runTitle, 'Ctrl+Enter');
+  assert.equal(shown.languageSwitchLabel, 'Nyelv');
+  assert.deepEqual(shown.paneTitles, ['Program', 'Rajz']);
+  assert.equal(shown.canvasLabel, 'A teknőc rajza');
+  assert.equal(shown.status, 'Írj egy programot, majd nyomd meg a Futtatás gombot!');
+});
+
+// The language switch button of a language.
+function switchButton(page, lang) {
+  const button = page.wired.find((el) => el.attrs['data-lang'] === lang);
+  assert.ok(button, `there is a switch button for ${lang}`);
+  assert.equal(button.tag, 'button', `the ${lang} switch is a <button>`);
+  return button;
+}
+
+// The elements inside the page's one <header>, in markup order, each as its tag name, its
+// attributes and the text right after its start tag.
+function headerElements(html) {
+  const headers = [...html.matchAll(/<header\b[^>]*>([\s\S]*?)<\/header>/gi)];
+  assert.equal(headers.length, 1, 'the page has one <header>');
+  return [...headers[0][1].matchAll(/<([a-zA-Z][\w-]*)\b([^>]*)>([^<]*)/g)].map(([, tag, rest, text]) => ({
+    tag: tag.toLowerCase(),
+    attrs: attributes(`<${tag}${rest}>`),
+    text: text.trim(),
+  }));
+}
+
+test('the HU and EN switch buttons are <button>s in the page header, and nowhere else', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  for (const current of languages) {
+    switchButton(page, current).dispatch('click');
+    const header = headerElements(shownMarkup(page));
+    for (const lang of languages) {
+      const inHeader = header.filter((el) => el.attrs['data-lang'] === lang);
+      assert.deepEqual(
+        inHeader.map((el) => [el.tag, el.text]),
+        [['button', strings[lang].languageCode]],
+        `the ${lang} switch is one <button> in the header when ${current} is on`,
+      );
+    }
+  }
+  const switches = page.wired.filter((el) => 'data-lang' in el.attrs);
   assert.deepEqual(
-    paneTitles.map(([, , text]) => text.trim()),
-    ['Program', 'Rajz'],
+    switches.map((el) => el.attrs['data-lang']),
+    languages,
+    'the header switch buttons are the only language controls',
   );
-  const canvasTag = html.match(/<canvas\b[^>]*>/)[0];
-  assert.equal(attributes(canvasTag)['aria-label'], 'A teknőc rajza');
-  assert.equal(
-    textOf(html, '[^>]*\\bid="status"'),
-    'Írj egy programot, majd nyomd meg a Futtatás gombot!',
+});
+
+test('the EN button switches every visible string to English, and HU switches back', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  switchButton(page, 'en').dispatch('click');
+
+  assert.equal(page.document.documentElement.lang, 'en');
+  const shown = visibleStrings(shownMarkup(page));
+  assert.equal(shown.title, 'vibed-logo – Logo for children');
+  assert.equal(shown.brand, '▲ vibed-logo');
+  assert.equal(shown.run, 'Run Ctrl+Enter');
+  assert.equal(shown.runTitle, 'Ctrl+Enter');
+  assert.equal(shown.languageSwitchLabel, 'Language');
+  assert.deepEqual(shown.paneTitles, ['Program', 'Drawing']);
+  assert.equal(shown.canvasLabel, "The turtle's drawing");
+  assert.equal(shown.status, 'Write a program, then press Run!');
+
+  switchButton(page, 'hu').dispatch('click');
+  assert.equal(page.document.documentElement.lang, 'hu');
+  assert.deepEqual(visibleStrings(shownMarkup(page)), {
+    title: 'vibed-logo – Logo gyerekeknek',
+    brand: '▲ vibed-logo',
+    run: 'Futtatás Ctrl+Enter',
+    runTitle: 'Ctrl+Enter',
+    languageSwitchLabel: 'Nyelv',
+    paneTitles: ['Program', 'Rajz'],
+    canvasLabel: 'A teknőc rajza',
+    status: 'Írj egy programot, majd nyomd meg a Futtatás gombot!',
+  });
+});
+
+test("switching the language never replaces the child's program", () => {
+  // A program of their own, the starter program they edited, in either language, and an
+  // editor they cleared, which is not refilled with the starter program.
+  const programs = ['fd 10\nelőre 20 ; my own', `${commands[0].example.hu}\n${commands[0].example.en}`, ''];
+  for (const start of languages) {
+    for (const program of programs) {
+      const page = fakePage({ storage: fakeStorage({ 'vibedLogo.language': start }) });
+      init(page.document, page.window);
+      page.editor.value = program;
+      for (const lang of [...languages.filter((l) => l !== start), start]) {
+        switchButton(page, lang).dispatch('click');
+        assert.equal(page.document.documentElement.lang, lang);
+        assert.equal(page.editor.value, program, `the program is kept after switching to ${lang} from ${start}`);
+      }
+    }
+  }
+});
+
+test('every marked string of the page is in the chosen language', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  for (const lang of [...languages, ...[...languages].reverse()]) {
+    switchButton(page, lang).dispatch('click');
+    for (const el of page.wired) {
+      const label = `<${el.tag}> in ${lang}`;
+      if ('data-i18n' in el.attrs) assert.equal(el.textContent, strings[lang][el.attrs['data-i18n']], label);
+      for (const attribute of ['aria-label', 'title']) {
+        const key = el.attrs[`data-i18n-${attribute}`];
+        if (key) assert.equal(el.attrs[attribute], strings[lang][key], `${attribute} of ${label}`);
+      }
+    }
+  }
+});
+
+test('each switch button is labelled in its own language and pressed when its language is on', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  for (const current of ['hu', 'en', 'hu']) {
+    switchButton(page, current).dispatch('click');
+    for (const lang of languages) {
+      const button = switchButton(page, lang);
+      assert.equal(button.textContent, strings[lang].languageCode);
+      assert.equal(button.attrs.lang, lang);
+      assert.equal(button.attrs['aria-label'], strings[lang].languageName);
+      assert.equal(button.attrs['aria-pressed'], String(lang === current), `${lang} when ${current} is on`);
+    }
+  }
+  assert.deepEqual(
+    languages.map((lang) => switchButton(page, lang).textContent),
+    ['HU', 'EN'],
   );
+});
+
+test('the language choice is stored and survives a reload', () => {
+  const storage = fakeStorage();
+  const first = fakePage({ storage });
+  init(first.document, first.window);
+  switchButton(first, 'en').dispatch('click');
+
+  const reloaded = fakePage({ storage });
+  init(reloaded.document, reloaded.window);
+  assert.equal(reloaded.document.documentElement.lang, 'en');
+  assert.equal(visibleStrings(shownMarkup(reloaded)).run, 'Run Ctrl+Enter');
+  assert.equal(switchButton(reloaded, 'en').attrs['aria-pressed'], 'true');
+  // The starter program is in the UI language too.
+  assert.equal(reloaded.editor.value, commands[0].example.en);
+
+  switchButton(reloaded, 'hu').dispatch('click');
+  const again = fakePage({ storage });
+  init(again.document, again.window);
+  assert.equal(again.document.documentElement.lang, 'hu');
+  assert.equal(again.editor.value, commands[0].example.hu);
+});
+
+test('without a usable stored choice the page is in Hungarian, and the switch still works', () => {
+  const broken = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('SecurityError');
+    },
+  };
+  for (const storage of [fakeStorage({ 'vibedLogo.language': 'de' }), broken, undefined]) {
+    const page = fakePage();
+    page.window.localStorage = storage;
+    init(page.document, page.window);
+    assert.equal(page.document.documentElement.lang, 'hu');
+    assert.equal(visibleStrings(shownMarkup(page)).run, 'Futtatás Ctrl+Enter');
+    switchButton(page, 'en').dispatch('click');
+    assert.equal(visibleStrings(shownMarkup(page)).run, 'Run Ctrl+Enter');
+  }
+});
+
+test('the status line says its message again in the new language', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page.run.dispatch('click');
+  assert.equal(page.status.textContent, 'Kész.');
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.status.textContent, 'Done.');
+
+  page.editor.value = 'fd 10\nfoo 5';
+  page.run.dispatch('click');
+  assert.equal(page.status.textContent, "Line 2: I don't know how to foo.");
+  assert.equal(page.status.classList.contains('error'), true);
+  switchButton(page, 'hu').dispatch('click');
+  assert.equal(page.status.textContent, "2. sor: I don't know how to foo.");
+  assert.equal(page.status.classList.contains('error'), true);
+});
+
+test('both keyword sets draw the same whatever the UI language', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  for (const lang of languages) {
+    switchButton(page, lang).dispatch('click');
+    for (const name of [...commands[0].names.en, ...commands[0].names.hu]) {
+      page.editor.value = `${name} 70`;
+      page.calls.length = 0;
+      page.run.dispatch('click');
+      assert.equal(page.status.textContent, strings[lang].done, `${name} in ${lang}`);
+      assert.deepEqual(drawnLine(page.calls), [['moveTo', 0, 0], ['lineTo', 0, 70], ['stroke']], `${name} in ${lang}`);
+    }
+  }
+});
+
+// The string and template literals of a JavaScript source, comments removed first.
+function stringLiterals(source) {
+  const code = source.replace(/\/\*[\s\S]*?\*\/|(^|[^:'"`\\])\/\/.*$/gm, '$1');
+  return [...code.matchAll(/'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`/g)].map(([literal]) => literal.slice(1, -1));
+}
+
+test('no UI text is written into index.html or app.js: it all comes from src/i18n.js', () => {
+  const html = shippedHtml();
+  // No text in the markup, apart from the entry script and decorations hidden from
+  // assistive technology.
+  const text = html
+    .replace(/<script\b[\s\S]*?<\/script>/g, '')
+    .replace(/<(\w+)\b[^>]*\baria-hidden="true"[^>]*>[^<]*<\/\1>/g, '')
+    .replace(/<[^>]*>/g, '')
+    .trim();
+  assert.equal(text, '', 'index.html has no text of its own');
+  // No text in the attributes a person sees or hears either.
+  for (const [tag] of html.matchAll(/<[a-zA-Z][^>]*>/g)) {
+    for (const name of ['title', 'aria-label', 'placeholder', 'alt']) {
+      assert.ok(!(name in attributes(tag)), `${tag} has no ${name} of its own`);
+    }
+  }
+
+  // Every marker names a UI string.
+  const keys = new Set(Object.keys(strings.hu));
+  const markers = [...html.matchAll(/\bdata-i18n(?:-[\w-]+)?="([^"]*)"/g)].map(([, key]) => key);
+  assert.ok(markers.length > 0, 'index.html marks where the UI strings go');
+  for (const key of markers) assert.ok(keys.has(key), `${key} is a UI string`);
+  // Every language has a switch button.
+  const switches = [...html.matchAll(/\bdata-lang="([^"]*)"/g)].map(([, lang]) => lang);
+  assert.deepEqual(switches, languages);
+
+  // app.js spells out none of the UI strings.
+  const literals = stringLiterals(readFileSync(new URL('../src/app.js', import.meta.url), 'utf8'));
+  for (const lang of languages) {
+    for (const [key, value] of Object.entries(strings[lang])) {
+      for (const part of value.split(/\{\w+\}/).map((p) => p.trim()).filter((p) => p.length > 1)) {
+        assert.ok(!literals.some((literal) => literal.includes(part)), `app.js spells out ${lang}.${key}: ${part}`);
+      }
+    }
+  }
 });
 
 test('the shipped page puts the editor beside the canvas, and stacks them on narrow screens', () => {
@@ -638,4 +961,34 @@ test('a long status message scrolls inside a bounded status line instead of sque
     `.status has a max-height of at most 30vh: ${maxHeight}`,
   );
   assert.match(cssValue(rules, '.status', 'overflow-y') ?? '', /^(auto|scroll)$/);
+});
+
+test('the header wraps its controls onto a new line instead of pushing Run off a narrow screen', () => {
+  const html = shippedHtml();
+  const rules = cssRules(readFileSync(new URL('../style.css', import.meta.url), 'utf8'));
+  // The header is a flex row of the brand and the actions (the switch and Run); both rows
+  // wrap, so on a 320 px phone the actions drop under the brand and Run under the switch.
+  const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/);
+  assert.ok(header, 'index.html has a <header>');
+  const headerClasses = (attributes(header[0].match(/^<header\b[^>]*>/)[0]).class ?? '').split(/\s+/);
+  assert.ok(headerClasses.includes('topbar'), 'the header is the .topbar');
+  assert.deepEqual(
+    childElements(header[1]).map(({ tag, classes }) => [tag, classes]),
+    [
+      ['h1', ['brand']],
+      ['div', ['topbar-actions']],
+    ],
+  );
+  assert.deepEqual(
+    childElements(html.match(/<div\b[^>]*\bclass="topbar-actions"[^>]*>([\s\S]*?)<\/div>\s*<\/header>/)[1]).map(
+      ({ classes }) => classes,
+    ),
+    [['lang-switch'], ['run']],
+  );
+  for (const selector of ['.topbar', '.topbar-actions']) {
+    assert.equal(cssValue(rules, selector, 'display'), 'flex', `${selector} is a flex row`);
+    assert.equal(cssValue(rules, selector, 'flex-wrap'), 'wrap', `${selector} wraps`);
+  }
+  // Run is never wider than the screen, even with a long label.
+  assert.equal(cssValue(rules, '.run', 'max-width'), '100%');
 });

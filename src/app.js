@@ -1,19 +1,36 @@
 // UI wiring: runs the editor's program and shows the result on the canvas and in the
-// status line. `init(document, window)` is called by index.html; the smoke test calls it
-// with a fake DOM.
+// status line, and fills in the UI strings in the chosen language. `init(document, window)`
+// is called by index.html; the smoke test calls it with a fake DOM.
 
 import { commands } from './commands.js';
+import { defaultLanguage, languages, translate } from './i18n.js';
 import { run } from './interpreter.js';
 import { render } from './render.js';
+
+// Where the UI language choice is kept in localStorage.
+const languageKey = 'vibedLogo.language';
 
 export function init(document, window) {
   const editor = document.getElementById('editor');
   const runButton = document.getElementById('run');
   const canvas = document.getElementById('canvas');
   const status = document.getElementById('status');
+  const languageButtons = [...document.querySelectorAll('[data-lang]')];
 
-  // The starter program is the Hungarian example of the first command in the table.
-  if (editor.value.trim() === '') editor.value = commands[0].example.hu;
+  // The UI language is the stored choice, else Hungarian. localStorage may be missing or
+  // refuse access (private mode, blocked storage); then a choice lasts until the reload.
+  let language = defaultLanguage;
+  try {
+    const stored = window.localStorage?.getItem(languageKey);
+    if (languages.includes(stored)) language = stored;
+  } catch {
+    // Keep the default.
+  }
+  const text = (key, params) => translate(language, key, params);
+
+  // The starter program is the example of the first command in the table, in the UI
+  // language.
+  if (editor.value.trim() === '') editor.value = commands[0].example[language];
 
   // The fence is the visible canvas: its CSS size is the run's bounds, in Logo steps.
   // When the size changes, the program that was run is run again inside the new fence.
@@ -38,8 +55,13 @@ export function init(document, window) {
   }
   execute();
 
-  function showStatus(text, isError) {
-    status.textContent = text;
+  // The status line keeps how to say its message, so a language switch can say it again.
+  let message = () => text('hint');
+  let isError = false;
+  function showStatus(newMessage = message, newIsError = isError) {
+    message = newMessage;
+    isError = newIsError;
+    status.textContent = message();
     status.classList.toggle('error', isError);
   }
 
@@ -47,13 +69,49 @@ export function init(document, window) {
     source = editor.value;
     execute();
     draw();
-    if (result.error) {
-      const where = result.error.line ? `${result.error.line}. sor: ` : '';
-      showStatus(where + result.error.message, true);
+    const { error } = result;
+    if (error) {
+      showStatus(() => (error.line ? text('errorAt', { line: error.line }) : '') + error.message, true);
     } else {
-      showStatus('Kész.', false);
+      showStatus(() => text('done'), false);
     }
   }
+
+  // Every marked element gets its UI string; each switch button is labelled in its own
+  // language and pressed when it is the UI language.
+  function showLanguage() {
+    document.documentElement.lang = language;
+    for (const element of document.querySelectorAll('[data-i18n]')) {
+      element.textContent = text(element.getAttribute('data-i18n'));
+    }
+    for (const attribute of ['aria-label', 'title']) {
+      for (const element of document.querySelectorAll(`[data-i18n-${attribute}]`)) {
+        element.setAttribute(attribute, text(element.getAttribute(`data-i18n-${attribute}`)));
+      }
+    }
+    for (const button of languageButtons) {
+      const own = button.getAttribute('data-lang');
+      button.textContent = translate(own, 'languageCode');
+      button.setAttribute('lang', own);
+      button.setAttribute('title', translate(own, 'languageName'));
+      button.setAttribute('aria-label', translate(own, 'languageName'));
+      button.setAttribute('aria-pressed', String(own === language));
+    }
+    showStatus();
+  }
+
+  for (const button of languageButtons) {
+    button.addEventListener('click', () => {
+      language = button.getAttribute('data-lang');
+      try {
+        window.localStorage?.setItem(languageKey, language);
+      } catch {
+        // Not stored: the choice lasts until the reload.
+      }
+      showLanguage();
+    });
+  }
+  showLanguage();
 
   runButton.addEventListener('click', runProgram);
   // On the document, so Ctrl+Enter works whatever has the focus.

@@ -31,10 +31,14 @@ body {
   padding: 12px 16px 16px;
 }
 
+/* On a narrow phone the header wraps instead of pushing Run off the screen: the actions
+   drop under the brand, and Run under the language switch. */
 .topbar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px 12px;
 }
 
 .brand {
@@ -46,6 +50,41 @@ body {
 
 .brand-mark {
   color: var(--accent);
+}
+
+.topbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  max-width: 100%;
+}
+
+/* The HU / EN switch: two buttons in one pill, the pressed one is the UI language. */
+.lang-switch {
+  display: inline-flex;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+}
+
+.lang-switch button {
+  padding: 6px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+}
+
+.lang-switch button[aria-pressed='true'] {
+  background: var(--ink);
+  color: #fff;
 }
 
 .run {
@@ -60,6 +99,7 @@ body {
   font: inherit;
   font-size: 1.05rem;
   font-weight: 600;
+  max-width: 100%;
   cursor: pointer;
   box-shadow: 0 2px 0 var(--accent-dark);
   transition: transform 0.05s, background 0.15s;
