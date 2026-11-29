@@ -8,6 +8,7 @@ import { commands } from './commands.js';
 import { defaultLanguage, errorMessage, languages, translate } from './i18n.js';
 import { run } from './interpreter.js';
 import { seededRandom } from './random.js';
+import { reference } from './reference.js';
 import { render } from './render.js';
 import {
   autosaver,
@@ -52,6 +53,10 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   const shareButton = document.getElementById('share');
   const pngButton = document.getElementById('export-png');
   const svgButton = document.getElementById('export-svg');
+  const referenceButton = document.getElementById('reference-open');
+  const referenceDialog = document.getElementById('reference');
+  const referenceClose = document.getElementById('reference-close');
+  const referenceList = document.getElementById('reference-list');
 
   // localStorage may be missing or refuse access (private mode, blocked storage): then the
   // language choice and the program last until the reload. Reading the property may throw
@@ -223,19 +228,34 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     download(new window.Blob([toSVG(current())], { type: 'image/svg+xml' }), downloadName('.svg'));
   });
 
-  // Whether replacing the editor's program by `incoming` (from Open or a shared link) may
-  // lose work: the program in the editor, or the one saved in localStorage (a draft a shared
-  // program hides until it is edited), is worth keeping and kept nowhere else. A program is
-  // not when it is empty, a welcome example, the same as `incoming`, or the program of the
-  // last file opened as the editor holds it (`opened`); a shared program is never in a file.
+  // Whether replacing the editor's program by `incoming` (from Open, a shared link or Try
+  // it) may lose work: the program in the editor, or the one saved in localStorage (a draft
+  // a shared program hides until it is edited), is worth keeping and kept nowhere else. A
+  // program is not when it is empty, an example of the reference (the welcome example is
+  // the first one) in either language, unedited, the same as `incoming`, or the program of
+  // the last file opened as the editor holds it (`opened`); a shared program is never in a
+  // file.
   const lf = (program) => program.replace(/\r\n?/g, '\n');
+  const isExample = (program) =>
+    languages.some((lang) => reference(lang).some(({ entries }) => entries.some(({ example }) => example === program)));
   const mayLose = (program, incoming) =>
     typeof program === 'string' &&
     program.trim() !== '' &&
-    !languages.some((lang) => program === commands[0].example[lang]) &&
+    !isExample(program) &&
     lf(program) !== lf(incoming) &&
     lf(program) !== opened;
   const losesWork = (incoming) => mayLose(editor.value, incoming) || mayLose(readItem(storage, programKey), incoming);
+  // Whether `incoming` may replace the editor's program, and so the saved one, at once: yes
+  // when no work may be lost, else the child is asked `question`, or `storedQuestion` when
+  // the saved program differs from the editor's and may be lost too (hidden behind a shared
+  // program, or behind a program the browser put back in the editor). A typing save still
+  // waiting is stored first, so the saved program is the editor's when it is a draft of it.
+  function mayReplace(incoming, question, storedQuestion, params) {
+    saver.flush();
+    const saved = readItem(storage, programKey);
+    const hidden = typeof saved === 'string' && lf(saved) !== lf(editor.value) && mayLose(saved, incoming);
+    return !losesWork(incoming) || window.confirm(text(hidden ? storedQuestion : question, params));
+  }
 
   // Open asks for a file; a .logo or .txt file replaces the program in the editor and is
   // saved at once. Another kind of file, one that cannot be read, or one that is not text in
@@ -271,15 +291,8 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
       return;
     }
     // Open saves the file's program at once, so the editor's program and the saved one would
-    // both be lost: the child says whether to open the file over either. No keeps both. A
-    // typing save still waiting is stored first, so the saved program is the editor's when
-    // it is a draft of it; one that differs (hidden behind a shared program, or behind a
-    // program the browser put back in the editor) is named in the question.
-    saver.flush();
-    const saved = readItem(storage, programKey);
-    const hidden = typeof saved === 'string' && lf(saved) !== lf(editor.value) && mayLose(saved, program);
-    const question = hidden ? 'openReplaceStored' : 'openReplace';
-    if (losesWork(program) && !window.confirm(text(question, { name }))) return;
+    // both be lost: the child says whether to open the file over either. No keeps both.
+    if (!mayReplace(program, 'openReplace', 'openReplaceStored', { name })) return;
     editor.value = program;
     opened = editor.value;
     fileName = baseName(name);
@@ -359,6 +372,79 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     }
   });
 
+  // The command reference, a dialog: the list is made from the command table in the UI
+  // language (reference.js), again on every language switch, so it never shows a name or
+  // doc of its own. Each entry has its names in both languages, the names of its inputs, its
+  // doc and its example, with a Try it button.
+  function element(tag, className, content) {
+    const made = document.createElement(tag);
+    if (className) made.setAttribute('class', className);
+    if (content !== undefined) made.textContent = content;
+    return made;
+  }
+  function referenceEntry({ id, names, usage, doc, example }) {
+    const entry = element('article', 'reference-entry');
+    entry.setAttribute('data-entry', id);
+    for (const line of names) {
+      // Only the names are marked with their language: the label is in the UI language.
+      const shown = element('p', 'reference-names');
+      const held = line.lang ? element('span', 'reference-name-list') : shown;
+      if (line.lang) {
+        held.setAttribute('lang', line.lang);
+        shown.append(element('span', 'reference-label', line.label), held);
+      }
+      for (const name of line.names) held.append(element('code', 'reference-name', name));
+      entry.append(shown);
+    }
+    if (usage) {
+      const shown = element('p', 'reference-usage');
+      shown.append(element('code', 'reference-name', usage.name));
+      for (const input of usage.inputs) shown.append(element('var', 'reference-input', input));
+      entry.append(shown);
+    }
+    entry.append(element('p', 'reference-doc', doc));
+    const tryButton = element('button', 'reference-try', text('referenceTry'));
+    tryButton.setAttribute('type', 'button');
+    tryButton.setAttribute('aria-label', text('referenceTryLabel', { name: names[0].names[0] }));
+    tryButton.addEventListener('click', () => tryExample(example));
+    const shown = element('div', 'reference-example-row');
+    shown.append(element('pre', 'reference-example', example), tryButton);
+    entry.append(shown);
+    return entry;
+  }
+  function showReference() {
+    const sections = [];
+    for (const { title, entries } of reference(language)) {
+      const section = element('section', 'reference-group');
+      section.append(element('h3', 'reference-group-title', title));
+      for (const entry of entries) section.append(referenceEntry(entry));
+      sections.push(section);
+    }
+    referenceList.replaceChildren(...sections);
+  }
+  referenceButton.addEventListener('click', () => referenceDialog.showModal());
+  referenceClose.addEventListener('click', () => referenceDialog.close());
+  // A click on the dialog itself, not on its content, is on the backdrop around it.
+  referenceDialog.addEventListener('click', (event) => {
+    if (event.target === referenceDialog) referenceDialog.close();
+  });
+
+  // Try it puts an example into the editor and runs it. Like Open, it asks first when the
+  // editor's program or the saved one may be lost, and saves the example at once, so the
+  // next example tried asks nothing. The example is in no file: Save names it by default.
+  // A file still being read no longer replaces it.
+  function tryExample(example) {
+    if (!mayReplace(example, 'tryReplace', 'tryReplaceStored')) return;
+    readCount++;
+    editor.value = example;
+    fileName = null;
+    referenceDialog.close();
+    runProgram();
+    // After the run, so a failing save says so instead of its status.
+    saver.save(editor.value);
+    saver.flush();
+  }
+
   function runProgram() {
     source = editor.value;
     seed = newSeed();
@@ -396,6 +482,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
       button.setAttribute('aria-label', translate(own, 'languageName'));
       button.setAttribute('aria-pressed', String(own === language));
     }
+    showReference();
     showStatus();
   }
 

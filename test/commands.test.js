@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { commands, foldName } from '../src/commands.js';
+import { commands, foldName, syntaxForms } from '../src/commands.js';
+import { groups } from '../src/reference.js';
 import { run } from '../src/interpreter.js';
 import { seededRandom } from '../src/random.js';
 import { tokenize } from '../src/lexer.js';
@@ -66,8 +67,9 @@ test('the registered primitives are exactly the ones built so far, with their al
   );
 });
 
-test('every command has names in both languages, typed inputs, docs and an example', () => {
+test('every command has a reference group, names in both languages, typed inputs, docs and an example', () => {
   for (const command of commands) {
+    assert.ok(groups.includes(command.group), `${command.id} is in a reference group: ${command.group}`);
     assert.ok(command.names.en.length > 0, command.id);
     assert.ok(command.names.hu.length > 0, command.id);
     assert.equal(typeof command.outputs, 'boolean', command.id);
@@ -323,6 +325,51 @@ test('every command example uses only names of its own language', () => {
         if (token.type !== 'word') continue;
         const name = foldName(token.value);
         assert.ok(names.has(name) || defined.has(name), `${command.id} (${lang}): ${token.value}`);
+      }
+    }
+  }
+});
+
+// What each syntax form's example must contain, read from its tokens (a comment is no
+// token, so it is found in the source after the code).
+const syntaxShows = {
+  variable: (tokens) => tokens.some((t) => t.type === 'variable'),
+  quotedWord: (tokens) => tokens.some((t) => t.type === 'quoted'),
+  list: (tokens) => tokens.some((t) => t.type === '['),
+  arithmetic: (tokens) => tokens.some((t) => t.type === 'operator' && '+-*/'.includes(t.value)),
+  comparison: (tokens) => tokens.some((t) => t.type === 'operator' && '=<>'.includes(t.value)),
+  parentheses: (tokens) => tokens.some((t) => t.type === '('),
+  comment: (tokens, example) => {
+    const last = tokens.at(-1);
+    return example.split(/\r\n|\r|\n/)[last.line - 1].slice(last.col).includes(';');
+  },
+};
+
+test('the syntax forms that are no commands are written like commands, in a reference group', () => {
+  assert.deepEqual(syntaxForms.map(({ id }) => id), Object.keys(syntaxShows));
+  const ids = [...commands, ...syntaxForms].map(({ id }) => id);
+  assert.equal(new Set(ids).size, ids.length, 'no syntax form shares an id with a command');
+  for (const form of syntaxForms) {
+    assert.ok(groups.includes(form.group), `${form.id} is in a reference group: ${form.group}`);
+    for (const lang of ['en', 'hu']) {
+      assert.ok(form.names[lang].length > 0 && form.names[lang].every((name) => name.trim() !== ''), form.id);
+      assert.ok(form.doc[lang].trim() !== '', form.id);
+      assert.ok(form.example[lang].trim() !== '', form.id);
+    }
+  }
+});
+
+test('every syntax form example runs without errors and shows its form, using only names of its language', () => {
+  for (const lang of ['en', 'hu']) {
+    const names = new Set(commands.flatMap((command) => command.names[lang].map(foldName)));
+    for (const form of syntaxForms) {
+      const example = form.example[lang];
+      const label = `${form.id} (${lang}): ${JSON.stringify(example)}`;
+      assert.equal(run(example, { random: seededRandom(1) }).error, null, label);
+      const tokens = tokenize(example);
+      assert.ok(syntaxShows[form.id](tokens, example), `${label} shows its form`);
+      for (const token of tokens) {
+        if (token.type === 'word') assert.ok(names.has(foldName(token.value)), `${label}: ${token.value}`);
       }
     }
   }

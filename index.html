@@ -17,6 +17,7 @@
           <button type="button" data-lang="hu"></button>
           <button type="button" data-lang="en"></button>
         </div>
+        <button id="reference-open" class="reference-button" type="button" data-i18n="reference" data-i18n-title="referenceHint"></button>
         <button id="run" class="run" type="button" data-i18n-title="runShortcut">
           <span data-i18n="run"></span> <kbd data-i18n="runShortcut"></kbd>
         </button>
@@ -58,6 +59,16 @@
     </main>
 
     <footer id="status" class="status" role="status" aria-live="polite"></footer>
+
+    <!-- The command reference: app.js fills the list from the command table, in the UI
+         language. -->
+    <dialog id="reference" class="reference" aria-labelledby="reference-title">
+      <div class="reference-header">
+        <h2 id="reference-title" class="reference-title" data-i18n="referenceTitle"></h2>
+        <button id="reference-close" class="reference-close" type="button" data-i18n="referenceClose"></button>
+      </div>
+      <div id="reference-list" class="reference-list"></div>
+    </dialog>
 
     <script type="module">
       import { init } from './src/app.js';

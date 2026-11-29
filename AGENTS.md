@@ -116,6 +116,13 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   program calls more (`nameLanguage()`, counted over the calls the parser reads, in a second,
   counting pass over the whole program after the error: not data-list words or quoted words);
   a tie there is no suggestion. The UI language is not used (it never reaches `run()`).
+- `src/reference.js`: the command reference, pure: `groups` (its order) and
+  `reference(lang)`, each group's `title` and `entries` (`id`, `names` per language with the
+  UI language first, or once with `lang: null` when written the same in both, `usage`,
+  `doc`, `example`), made from `commands` and `syntaxForms` each call. `app.js` builds the
+  `#reference` dialog's list from it (again on a language switch); Try it is like an Open
+  (`mayReplace()` asks `tryReplace`/`tryReplaceStored`, `readCount`, saved at once, no file
+  name), then runs the example. The fake page makes generic elements with `children`.
 - `src/colors.js`: the pen colours, one table: `id`, `names: { en, hu }` (one each, matched
   through `foldName()`), `css`. The first, black, is the starting pen colour.
 - `src/i18n.js`: the UI strings in both languages, `translate(lang, key, params)` and
@@ -137,7 +144,7 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   `autosaver()` (debounced `save(text)`, `flush()`, `saved(ok)` told after each store), and
   the file helpers `logoFileName()`, `isProgramFile()` (`.logo`, `.txt`), `baseName()`,
   `programFromFile(bytes)` (UTF-8, or UTF-16 LE/BE after its BOM, the BOM dropped; `null`
-  when not text in that encoding). `app.js` saves the program only on an edit or an Open
+  when not text in that encoding). `app.js` saves the program only on an edit, an Open or a Try it
   (debounced, flushed on `pagehide` and a hidden page), never at load or on a language
   switch, so an unedited welcome example (`commands[0].example` in the UI language) follows
   the UI language on the next load. A failing save shows `autosaveFailed` once until a save
@@ -147,7 +154,8 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   a Save never counts as a copy kept. Open reads `#open-file` as bytes, drops a read
   finished after an edit or a later choice (`readCount`), and asks
   `window.confirm(openReplace)` when `losesWork(program)`: the editor's program or the one
-  in localStorage is non-empty, not a welcome example, not the incoming program and not
+  in localStorage is non-empty, not an unedited example of the reference (the welcome one
+  included), not the incoming program and not
   `opened` (`editor.value` as it was after the last file Open; a textarea turns CRLF and CR
   into LF, and so does the fake editor in `test/app.test.js`). A typing save still waiting
   is stored first; when the stored program then differs from the editor's and may be lost
@@ -201,9 +209,13 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
 
 ## Rules
 
-- `src/commands.js` is the single source of truth for primitives: names in both languages,
+- `src/commands.js` is the single source of truth for primitives: its reference `group`
+  (one of `groups` in `reference.js`), names in both languages,
   typed inputs, `outputs`, `doc` in both languages, `example` in both languages
-  (`{ en, hu }`, each using only that language's names), `run`. No command name is
+  (`{ en, hu }`, each using only that language's names), `run`. The syntax forms that are
+  no commands (`:name`, `"word`, `[ ]`, operators, `( )`, `;`) are `syntaxForms` there, in
+  the same format without `inputs` and `run`, never looked up; a new one adds what its
+  example must contain to `syntaxShows` in `test/commands.test.js`. No command name is
   hard-coded anywhere else, not even in `index.html` (the starter program comes from the
   table).
 - Names are looked up through `foldName()` (NFD, combining marks dropped, lower case), so

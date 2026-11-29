@@ -279,6 +279,179 @@ body {
   font-weight: 600;
 }
 
+/* The reference button in the header, beside the language switch. */
+.reference-button {
+  padding: 8px 16px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reference-button:hover {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
+/* The command reference: a dialog over the page, never wider or taller than the screen,
+   with its title bar fixed and its list scrolling. On a phone it takes nearly the whole
+   screen, and its entries stack in one column. */
+.reference {
+  width: min(1040px, calc(100vw - 24px));
+  max-width: calc(100vw - 24px);
+  max-height: calc(100dvh - 24px);
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg);
+  color: var(--ink);
+}
+
+/* Only an open dialog is shown: a closed one keeps the browser's display: none. */
+.reference[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+.reference::backdrop {
+  background: rgba(43, 45, 66, 0.45);
+}
+
+.reference-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 16px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+}
+
+.reference-title {
+  margin: 0;
+  font-size: 1.2rem;
+}
+
+.reference-close,
+.reference-try {
+  padding: 4px 12px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.reference-try {
+  flex: none;
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+
+.reference-close:hover {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
+.reference-try:hover {
+  background: var(--accent-dark);
+}
+
+.reference-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 16px 16px;
+}
+
+/* A group: its title over a grid of entry cards, as many columns as fit, at least one. */
+.reference-group {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr));
+  gap: 10px;
+}
+
+.reference-group-title {
+  grid-column: 1 / -1;
+  margin: 14px 0 0;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+}
+
+.reference-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 10px 12px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+.reference-entry p {
+  margin: 0;
+}
+
+.reference-names,
+.reference-name-list,
+.reference-usage {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 8px;
+}
+
+.reference-label {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.reference-name {
+  font-family: ui-monospace, 'Cascadia Code', 'Fira Code', Menlo, Consolas, monospace;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.reference-input {
+  color: var(--accent-dark);
+}
+
+.reference-doc {
+  line-height: 1.4;
+}
+
+.reference-example-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-top: auto;
+}
+
+.reference-example {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: var(--bg);
+  font-family: ui-monospace, 'Cascadia Code', 'Fira Code', Menlo, Consolas, monospace;
+  font-size: 0.9rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 720px) {
   /* Stacked panes need more height than a short phone screen has: let the page grow and
      scroll instead of squeezing the workspace under the status line. The rows have fixed

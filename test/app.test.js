@@ -6,10 +6,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { init } from '../src/app.js';
-import { commands } from '../src/commands.js';
+import { commands, syntaxForms } from '../src/commands.js';
 import { languages, strings, translate } from '../src/i18n.js';
 import { run } from '../src/interpreter.js';
 import { seededRandom } from '../src/random.js';
+import { reference } from '../src/reference.js';
 import { maxLinkLength, shareLink } from '../src/share.js';
 import { toSVG } from '../src/svg.js';
 
@@ -79,6 +80,9 @@ function fakeTimers() {
 // The page's address in a fake tab: `url` may have a fragment (a shared link).
 const pageAddress = 'https://example.org/somewhere/vibed-logo/index.html';
 
+// The elements the page may make for the command reference.
+const referenceTags = ['section', 'h3', 'article', 'p', 'span', 'code', 'var', 'pre', 'button', 'div'];
+
 function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage = fakeStorage(), rawLineEndings = false, url = pageAddress } = {}) {
   const html = shippedHtml();
   const calls = [];
@@ -94,6 +98,14 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
       listeners: {},
       attrs: {},
       textContent: '',
+      // The elements put in it with append() or replaceChildren(), in order.
+      children: [],
+      append(...nodes) {
+        this.children.push(...nodes);
+      },
+      replaceChildren(...nodes) {
+        this.children = nodes;
+      },
       getAttribute(name) {
         return name in this.attrs ? this.attrs[name] : null;
       },
@@ -213,7 +225,11 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
       canvases.push(made);
       return made;
     }
-    assert.equal(tag, 'a', 'the page only makes links and canvases');
+    if (tag !== 'a') {
+      // The reference is built of plain elements.
+      assert.ok(referenceTags.includes(tag), `the page only makes links, canvases and the reference's elements, not <${tag}>`);
+      return element({ tag });
+    }
     const link = element({ tag, clicks: 0, href: '', download: '' });
     link.click = function click() {
       this.clicks++;
@@ -221,6 +237,18 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     links.push(link);
     return link;
   };
+  // A dialog shown with showModal() is open until close().
+  if (byId.reference) {
+    Object.assign(byId.reference, {
+      open: false,
+      showModal() {
+        this.open = true;
+      },
+      close() {
+        this.open = false;
+      },
+    });
+  }
   if (byId['open-file']) {
     Object.assign(byId['open-file'], {
       value: '',
@@ -915,7 +943,7 @@ test('the shipped index.html links files that exist and its entry script wires u
   for (const path of imports) assert.ok(exists(path), `module ${path} exists`);
 
   // The elements the page looks up must be in the markup, each of the right kind.
-  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', share: 'button', 'open-file': 'input', 'export-png': 'button', 'export-svg': 'button' };
+  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', share: 'button', 'open-file': 'input', 'export-png': 'button', 'export-svg': 'button', 'reference-open': 'button', reference: 'dialog', 'reference-close': 'button', 'reference-list': 'div' };
   for (const [id, tag] of Object.entries(kinds)) {
     assert.equal(tagWithId(html, id), tag, `#${id} is a <${tag}>`);
   }
@@ -946,7 +974,7 @@ test('the shipped index.html links files that exist and its entry script wires u
     delete globalThis.window;
   }
 
-  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'export-png', 'export-svg', 'open', 'open-file', 'output', 'run', 'save', 'share', 'status']);
+  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'export-png', 'export-svg', 'open', 'open-file', 'output', 'reference', 'reference-close', 'reference-list', 'reference-open', 'run', 'save', 'share', 'status']);
   assert.equal(page.editor.value, commands[0].example.hu, 'the entry script ran init');
   page.run.dispatch('click');
   assert.equal(page.status.textContent, 'Kész.');
@@ -1342,8 +1370,9 @@ test('a long status message scrolls inside a bounded status line instead of sque
 test('the header wraps its controls onto a new line instead of pushing Run off a narrow screen', () => {
   const html = shippedHtml();
   const rules = cssRules(readFileSync(new URL('../style.css', import.meta.url), 'utf8'));
-  // The header is a flex row of the brand and the actions (the switch and Run); both rows
-  // wrap, so on a 320 px phone the actions drop under the brand and Run under the switch.
+  // The header is a flex row of the brand and the actions (the switch, the reference button
+  // and Run); both rows wrap, so on a 320 px phone the actions drop under the brand and Run
+  // under the switch.
   const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/);
   assert.ok(header, 'index.html has a <header>');
   const headerClasses = (attributes(header[0].match(/^<header\b[^>]*>/)[0]).class ?? '').split(/\s+/);
@@ -1359,7 +1388,7 @@ test('the header wraps its controls onto a new line instead of pushing Run off a
     childElements(html.match(/<div\b[^>]*\bclass="topbar-actions"[^>]*>([\s\S]*?)<\/div>\s*<\/header>/)[1]).map(
       ({ classes }) => classes,
     ),
-    [['lang-switch'], ['run']],
+    [['lang-switch'], ['reference-button'], ['run']],
   );
   for (const selector of ['.topbar', '.topbar-actions']) {
     assert.equal(cssValue(rules, selector, 'display'), 'flex', `${selector} is a flex row`);
@@ -2518,4 +2547,258 @@ test('when the browser gives no canvas to draw the PNG on, nothing is downloaded
   // The page still works: the next PNG, with a canvas, is downloaded.
   page.document.contextFails = false;
   assert.equal(download(page, 'export-png').blob.type, 'image/png');
+});
+
+// The element and every element inside it, in document order.
+function* descendants(el) {
+  yield el;
+  for (const child of el.children) yield* descendants(child);
+}
+
+// The text of an element and of everything inside it, white space collapsed.
+const allText = (el) =>
+  [...descendants(el)]
+    .map((node) => node.textContent)
+    .filter(Boolean)
+    .join(' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const withClass = (el, name) => [...descendants(el)].filter((node) => (node.attrs.class ?? '').split(' ').includes(name));
+
+// The reference's entry for a command or syntax form, as the page shows it.
+function referenceEntry(page, id) {
+  const found = [...descendants(page['reference-list'])].filter((node) => node.attrs['data-entry'] === id);
+  assert.equal(found.length, 1, `the reference shows ${id} once`);
+  return found[0];
+}
+
+// Clicks Try it on an entry of the reference.
+function tryIt(page, id) {
+  const [button] = withClass(referenceEntry(page, id), 'reference-try');
+  assert.equal(button.tag, 'button', `${id} has a Try it button`);
+  return button.dispatch('click');
+}
+
+const commandById = (id) => [...commands, ...syntaxForms].find((item) => item.id === id);
+
+test('the reference button opens the reference, and its close button closes it', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  assert.equal(page.reference.open, false, 'closed at first');
+  page['reference-open'].dispatch('click');
+  assert.equal(page.reference.open, true);
+  page['reference-close'].dispatch('click');
+  assert.equal(page.reference.open, false);
+  // A click on the backdrop, outside the dialog's content, closes it too. A click inside
+  // bubbles up to the dialog with the inner element as its target, so it is sent to the
+  // dialog's listeners that way (the fake DOM bubbles only to the document).
+  page['reference-open'].dispatch('click');
+  for (const inside of [page['reference-list'], withClass(referenceEntry(page, 'forward'), 'reference-example')[0]]) {
+    page.reference.dispatch('click', { target: inside });
+    assert.equal(page.reference.open, true, 'a click inside keeps it open');
+  }
+  page.reference.dispatch('click', { target: page.reference });
+  assert.equal(page.reference.open, false, 'a click on the backdrop closes it');
+});
+
+test('the reference lists every command and syntax form by group, with both names, doc and example', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const list = page['reference-list'];
+  // Each group is one element holding its own title and its own entries, in order.
+  assert.deepEqual(
+    withClass(list, 'reference-group').map((group) => ({
+      title: withClass(group, 'reference-group-title').map((el) => el.textContent),
+      entries: [...descendants(group)].filter((el) => 'data-entry' in el.attrs).map((el) => el.attrs['data-entry']),
+    })),
+    reference('hu').map(({ title, entries }) => ({ title: [title], entries: entries.map(({ id }) => id) })),
+  );
+  assert.equal(
+    [...descendants(list)].filter((el) => 'data-entry' in el.attrs).length,
+    reference('hu').reduce((count, { entries }) => count + entries.length, 0),
+    'no entry outside a group',
+  );
+  const model = new Map(reference('hu').flatMap(({ entries }) => entries.map((entry) => [entry.id, entry])));
+  for (const item of [...commands, ...syntaxForms]) {
+    const entry = referenceEntry(page, item.id);
+    const text = allText(entry);
+    // Every name and alias of each language, in table order, the UI language's row first;
+    // names written the same in both languages are one row with no label. Only the names are
+    // marked with their language: the label and its row inherit the UI language's.
+    const same = item.names.hu.join('\n') === item.names.en.join('\n');
+    const expectedNames = same
+      ? [{ lang: null, label: null, names: item.names.hu }]
+      : [
+          { lang: 'hu', label: strings.hu.referenceNamesHu, names: item.names.hu },
+          { lang: 'en', label: strings.hu.referenceNamesEn, names: item.names.en },
+        ];
+    assert.deepEqual(model.get(item.id).names, expectedNames, `${item.id}: the model's names are the table's`);
+    const shownNames = withClass(entry, 'reference-names').map((row) => {
+      assert.equal(row.attrs.lang, undefined, `${item.id}: the names row keeps the UI language`);
+      const labels = withClass(row, 'reference-label');
+      for (const label of labels) assert.equal(label.attrs.lang, undefined, `${item.id}: the label keeps the UI language`);
+      const holders = [...descendants(row)].filter((el) => el !== row && 'lang' in el.attrs);
+      assert.ok(holders.length <= 1, `${item.id}: one element marks the names' language`);
+      for (const holder of holders) {
+        assert.deepEqual(withClass(holder, 'reference-label'), [], `${item.id}: the label is outside the names' language`);
+        assert.deepEqual(withClass(row, 'reference-name').filter((el) => ![...descendants(holder)].includes(el)), [], `${item.id}: every name is inside it`);
+      }
+      return {
+        lang: holders[0]?.attrs.lang ?? null,
+        label: labels.length > 0 ? labels.map((el) => el.textContent).join(' ') : null,
+        names: withClass(row, 'reference-name').map((el) => el.textContent),
+      };
+    });
+    assert.deepEqual(shownNames, expectedNames, `${item.id} shows exactly its names, in order`);
+    // The usage row: the main name, then the names of its inputs, in order.
+    const inputs = item.inputs ?? [];
+    const expectedUsage = inputs.length > 0 ? { name: item.names.hu[0], inputs: inputs.map((input) => input.name.hu) } : null;
+    assert.deepEqual(model.get(item.id).usage, expectedUsage, `${item.id}: the model's usage is the table's`);
+    const usageRows = withClass(entry, 'reference-usage');
+    assert.equal(usageRows.length, expectedUsage ? 1 : 0, `${item.id} has a usage row only with inputs`);
+    if (expectedUsage) {
+      // Everything the row shows, in document order: the name first, then each input.
+      assert.deepEqual(
+        [...descendants(usageRows[0])]
+          .filter((el) => el !== usageRows[0] && el.textContent)
+          .map((el) => ({ class: el.attrs.class, text: el.textContent })),
+        [
+          { class: 'reference-name', text: expectedUsage.name },
+          ...expectedUsage.inputs.map((input) => ({ class: 'reference-input', text: input })),
+        ],
+        `${item.id} shows its usage: its name, then its inputs in order`,
+      );
+    }
+    assert.ok(text.includes(item.doc.hu), `${item.id} has its Hungarian doc`);
+    assert.equal(withClass(entry, 'reference-example')[0].textContent, item.example.hu, `${item.id} shows its example`);
+  }
+  const button = withClass(referenceEntry(page, 'forward'), 'reference-try')[0];
+  assert.equal(button.textContent, strings.hu.referenceTry);
+  assert.equal(button.attrs['aria-label'], translate('hu', 'referenceTryLabel', { name: 'előre' }));
+});
+
+test('the reference follows the UI language switch', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page['reference-open'].dispatch('click');
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.reference.open, true, 'it stays open');
+  const list = page['reference-list'];
+  assert.deepEqual(withClass(list, 'reference-group-title').map((el) => el.textContent), reference('en').map(({ title }) => title));
+  const repeat = referenceEntry(page, 'repeat');
+  assert.ok(allText(repeat).includes(commandById('repeat').doc.en));
+  assert.doesNotMatch(allText(repeat), new RegExp(commandById('repeat').doc.hu.slice(0, 20).replace(/[[\]]/g, '\\$&')));
+  assert.equal(withClass(repeat, 'reference-example')[0].textContent, commandById('repeat').example.en);
+  assert.deepEqual(
+    withClass(repeat, 'reference-names').map((row) => [...descendants(row)].filter((el) => el !== row && 'lang' in el.attrs).map((el) => el.attrs.lang)),
+    [['en'], ['hu']],
+  );
+  assert.deepEqual(withClass(repeat, 'reference-label').map((el) => el.textContent), [strings.en.referenceNamesEn, strings.en.referenceNamesHu]);
+  assert.equal(withClass(repeat, 'reference-try')[0].textContent, strings.en.referenceTry);
+  switchButton(page, 'hu').dispatch('click');
+  assert.equal(withClass(referenceEntry(page, 'repeat'), 'reference-example')[0].textContent, commandById('repeat').example.hu);
+});
+
+test('Try it puts the example into the editor, runs it and closes the reference', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page['reference-open'].dispatch('click');
+  page.calls.length = 0;
+  tryIt(page, 'repeat');
+  const { example } = commandById('repeat');
+  assert.equal(page.editor.value, example.hu);
+  assert.equal(page.reference.open, false);
+  assert.equal(page.status.textContent, strings.hu.done);
+  const strokes = page.calls.filter(([name]) => name === 'stroke').length;
+  assert.ok(strokes >= run(example.hu).segments.length, 'the example is drawn');
+  assert.equal(storedProgram(page), example.hu, 'kept like an opened program');
+  // In English, the English example.
+  switchButton(page, 'en').dispatch('click');
+  tryIt(page, 'variable');
+  assert.equal(page.editor.value, commandById('variable').example.en);
+  assert.equal(page.status.textContent, strings.en.done);
+  assert.deepEqual(page.window.confirms, [], 'an example replaces the welcome example or another example unasked');
+});
+
+test('Try it prints what the example prints, in the output panel', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  tryIt(page, 'print');
+  assert.equal(page.output.textContent, run(commandById('print').example.hu).output.join('\n'));
+});
+
+test("Try it asks before replacing the child's program, and keeps it if they say no", () => {
+  for (const answer of [false, true]) {
+    const page = fakePage();
+    init(page.document, page.window);
+    page['reference-open'].dispatch('click');
+    type(page, 'fd 77\nrt 90');
+    page.window.confirmAnswer = answer;
+    tryIt(page, 'forward');
+    assert.deepEqual(page.window.confirms, [strings.hu.tryReplace]);
+    if (answer) {
+      assert.equal(page.editor.value, commandById('forward').example.hu);
+      assert.equal(storedProgram(page), commandById('forward').example.hu);
+      assert.equal(page.reference.open, false);
+    } else {
+      assert.equal(page.editor.value, 'fd 77\nrt 90', 'no: the program stays');
+      assert.equal(storedProgram(page), 'fd 77\nrt 90', 'no: its saved copy stays');
+      assert.equal(page.reference.open, true, 'no: the reference stays open');
+    }
+  }
+});
+
+test('Try it says when the program saved in this browser, hidden behind a shared one, would be replaced too', () => {
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77' }), url: shareLink(pageAddress, 'előre 10') });
+  init(page.document, page.window);
+  assert.equal(page.editor.value, 'előre 10');
+  page.window.confirms.length = 0;
+  page.window.confirmAnswer = false;
+  tryIt(page, 'back');
+  assert.deepEqual(page.window.confirms, [strings.hu.tryReplaceStored]);
+  assert.equal(storedProgram(page), 'fd 77');
+});
+
+test('Open over a tried example does not ask, and Save is no longer named after an earlier file', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  type(page, 'fd 1');
+  await open(page, new File(['előre 10'], 'csiga.logo'));
+  page.window.confirms.length = 0;
+  tryIt(page, 'back');
+  assert.deepEqual(page.window.confirms, [], 'a program just opened is in a file');
+  assert.equal(save(page).name, `${strings.hu.defaultName}.logo`);
+  page.window.confirmAnswer = false;
+  await open(page, new File(['előre 20'], 'második.logo'));
+  assert.deepEqual(page.window.confirms, []);
+  assert.equal(page.editor.value, 'előre 20');
+});
+
+test('a file read slowly does not replace an example tried meanwhile', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const { file, finish } = slowFile('lassú.logo', 'előre 5');
+  const reading = choose(page, file);
+  tryIt(page, 'left');
+  finish();
+  await reading;
+  assert.equal(page.editor.value, commandById('left').example.hu);
+});
+
+test('the reference fits a narrow screen: bounded by the viewport, scrolling, one column of entries', () => {
+  const rules = cssRules(readFileSync(new URL('../style.css', import.meta.url), 'utf8'));
+  // Never wider or taller than the screen: a vw/vh or % term in a min() or calc().
+  const bounded = (value, unit) => new RegExp(`\\d(${unit}|%)`).test(value ?? '');
+  assert.ok(bounded(cssValue(rules, '.reference', 'width') ?? cssValue(rules, '.reference', 'max-width'), 'd?vw'), '.reference is no wider than the screen');
+  assert.ok(bounded(cssValue(rules, '.reference', 'max-height'), 'd?vh'), '.reference is no taller than the screen');
+  assert.match(cssValue(rules, '.reference-list', 'overflow-y') ?? '', /^(auto|scroll)$/, 'the list scrolls');
+  // The entries are a grid whose columns shrink to the width of the dialog.
+  assert.equal(cssValue(rules, '.reference-group', 'display'), 'grid');
+  assert.match(cssValue(rules, '.reference-group', 'grid-template-columns') ?? '', /minmax\(\s*min\(\s*100%/);
+  // A long example or name wraps instead of widening the dialog.
+  for (const selector of ['.reference-example', '.reference-name']) {
+    assert.equal(cssValue(rules, selector, 'overflow-wrap'), 'anywhere', `${selector} wraps`);
+  }
+  assert.equal(cssValue(rules, '.reference-example', 'white-space'), 'pre-wrap');
 });
