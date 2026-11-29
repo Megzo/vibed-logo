@@ -20,8 +20,13 @@ const messages = {
   notInRepeat: ({ name }) => `${name} only works inside a loop.`,
   tooLong: () => 'This program runs too long, so I stopped it.',
   tooMuchOutput: () => 'This program prints too much, so I stopped it.',
+  // A syntax error (a `bracket` too many) or, at run time, procedures calling procedures
+  // too deep.
   tooDeep: ({ bracket }) =>
-    bracket === '(' ? 'There are too many ( ) inside each other here.' : 'There are too many [ ] inside each other here.',
+    ({
+      '(': 'There are too many ( ) inside each other here.',
+      '[': 'There are too many [ ] inside each other here.',
+    })[bracket] ?? 'Too many procedures are running inside each other, so I stopped them. Does one call itself forever?',
   unmatchedBracket: ({ bracket }) =>
     ({
       '[': 'This [ is never closed with a ].',
@@ -33,6 +38,13 @@ const messages = {
   tooMuchInParentheses: () => 'There is too much inside these ( ): only one value fits.',
   unsetVariable: ({ name }) => `The variable :${name} has no value yet.`,
   divideByZero: () => "I can't divide by zero.",
+  missingEnd: ({ name }) => `The procedure ${name} has no end.`,
+  noProcedureName: ({ name }) => `${name} needs the name of the new procedure right after it.`,
+  primitiveRedefined: ({ name }) => `${name} is already a command I know, so you can't teach it again.`,
+  alreadyDefined: ({ name }) => `You already taught me ${name}. Give the new one another name.`,
+  toInsideList: ({ name }) => `${name} can't be inside [ ]: define a procedure on its own.`,
+  endWithoutTo: ({ name }) => `${name} only works at the end of a procedure definition.`,
+  notInProcedure: ({ name }) => `${name} only works inside a procedure.`,
 };
 
 export class LogoError extends Error {

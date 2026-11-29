@@ -64,6 +64,10 @@ const programPairs = [
   ['setpencolor "red fd 10 setpc "BLUE fd 10', 'tollszín "piros e 10 tsz "KÉK e 10'],
   ['make "side 20 repeat 3 [fd :SIDE * 2 rt 120] make "side :side - 5 fd :side', 'legyen "side 20 ism 3 [e :SIDE * 2 j 120] legyen "side :side - 5 e :side'],
   ['print 2 + 3 * 4 fd 10 pr "hello pr -(1 + 2) / 3', 'kiír 2 + 3 * 4 e 10 ki "hello ki -(1 + 2) / 3'],
+  [
+    'square 20\nto square :s repeat 4 [fd :s rt 90] half :s end\nto half :s fd :s / 2 stop fd :s end',
+    'square 20\ntanuld square :s ism 4 [e :s j 90] half :s vége\ntanuld half :s e :s / 2 állj e :s vége',
+  ],
 ];
 
 test('the program pairs use every name of every command', () => {
@@ -88,7 +92,21 @@ test('run() gives the same result for an English and a Hungarian program, whatev
     assert.equal(result.error, null, en);
     assert.ok(result.segments.length > 0, en);
     assert.deepEqual(run(hu, { bounds }), result, `${en} / ${hu}`);
-    // Both keyword sets in one program.
-    assert.deepEqual(run(`${hu}\n${en}`, { bounds }), run(`${en}\n${en}`, { bounds }));
+    // Both keyword sets in one program. A program that defines procedures cannot be run
+    // twice in one (alreadyDefined): mixing keywords in definitions is checked below.
+    const twice = run(`${en}\n${en}`, { bounds });
+    if (twice.error?.code === 'alreadyDefined') continue;
+    assert.equal(twice.error, null, en);
+    assert.deepEqual(run(`${hu}\n${en}`, { bounds }), twice, `${hu} / ${en}`);
   }
+});
+
+test('a definition may start with one language\'s keyword and end with the other\'s', () => {
+  const english = 'to sq :s repeat 4 [fd :s rt 90] end\nto tri :s repeat 3 [fd :s rt 120] end\nsq 20 tri 30';
+  const mixed = 'to sq :s repeat 4 [fd :s rt 90] vége\ntanuld tri :s ism 3 [e :s j 120] end\nsq 20 tri 30';
+  const result = run(mixed);
+  assert.equal(result.error, null);
+  const lengths = result.segments.map(({ x1, y1, x2, y2 }) => Math.round(Math.hypot(x2 - x1, y2 - y1)));
+  assert.deepEqual(lengths, [20, 20, 20, 20, 30, 30, 30]);
+  assert.deepEqual(result, run(english));
 });

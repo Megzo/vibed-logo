@@ -49,6 +49,15 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   expression, however long, overflows the stack. Empty parentheses are `emptyParentheses`,
   a second value before the `)` (`(2 3)`) is `tooMuchInParentheses`, and a `(` with no `)`
   after it in its sequence is `unmatchedBracket`.
+  Procedures: `to name :a ... end` is only read at the top level (a `to` in `[ ]` is
+  `toInsideList`, a stray `end` `endWithoutTo`). Its name (else `noProcedureName`) and inputs are
+  on the line of its `to`, as in UCBLogo: a `:x` on the next line is part of the body. A definition with no `end` is `missingEnd`
+  at the `to`, unless an `end` is hidden in a `[` never closed: then that `[` is
+  `unmatchedBracket`. All definitions are cut out of the tokens and collected before
+  anything is parsed, so calls parse by arity even above the definition; the stretches between definitions are parsed each on its own. A procedure is
+  a command object (`procedure: true`, inputs of type `any`, `body`) found through the same
+  lookup as primitives, after them. `to` and `end` are table entries for their names only:
+  their `run` is never called. A body is a syntax-checked sequence even if never called.
 - `src/interpreter.js`: `run(source, { bounds, maxSteps, maxOutput })` returns
   `{ turtle, segments, output, error }` (`output`: the printed lines, as strings), never
   throws for user mistakes. Input types (`number`, `word`, `numberOrWord`, `list`) are
@@ -69,6 +78,18 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   and the print over it is a `tooMuchOutput` error that keeps the lines before it.
   A command runs an instruction list it got as input with `ctx.runList(list)`. Each list
   in the source is built once per run and its value shared, so no command may change a list.
+  A procedure runs through `ctx.runProcedure()`: its inputs are bound in `ctx.variables`
+  for the call and restored after it (dynamic scope); `stop` throws a private signal that
+  only `runProcedure` catches (outside a procedure it is `notInProcedure`). Procedure calls
+  and `runList` calls share one depth counter, at most `maxRunDepth` (500) deep, the one
+  over it a runtime `tooDeep` (no `bracket` param) at the call; a test checks the deepest
+  run fits in a 600 KB stack, so new code on the call path must keep frames small. An
+  engine whose stack is smaller still overflows first: `run()` catches only the engine's
+  stack overflow (`isStackOverflow()`: a `RangeError` or `InternalError` saying "call stack"
+  or "too much recursion"; any other error is rethrown) and makes it a `tooDeep` at
+  `ctx.errorCall`, the innermost procedure call it came out of (set by an assignment only
+  in `runProcedure`'s `catch`), keeping what was drawn and printed. A command's `run` gets
+  its call node as a third argument (`run(ctx, args, call)`).
 - `src/commands.js`: the command table, `foldName()` and `lookup()`.
 - `src/colors.js`: the pen colours, one table: `id`, `names: { en, hu }` (one each, matched
   through `foldName()`), `css`. The first, black, is the starting pen colour.
@@ -112,6 +133,8 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
 - Relative paths only (the site is served from the repo root on GitHub Pages and the repo
   will move to another account).
 - No dependencies and no build step.
+- Never spread an array that grows with the program into a call (`push(...x)`,
+  `Math.max(...x)`): engines limit the number of arguments, so append or compare in a loop.
 - Red-green TDD. Test through `run()` and `tokenize()`, asserting on segments, turtle
   state and error codes, never on pixels or private helpers. Every command `example` must
   be non-empty, use that command by a name of its language and run without errors; a new

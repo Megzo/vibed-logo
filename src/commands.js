@@ -10,8 +10,11 @@
 //   outputs  true if the command reports a value (can be used as an input)
 //   doc      { en, hu }, one line each
 //   example  { en, hu }, a short program in each language that runs without errors
-//   run      (ctx, args) => value, ctx is { turtle, segments, output, variables, bounds,
-//            repcounts, runList }
+//   run      (ctx, args, call) => value, ctx is { turtle, segments, output, variables, bounds,
+//            repcounts, runList, runProcedure, stop }, `call` the call node being run
+//
+// `to` and `end` are keywords, not commands: the parser reads a definition from `to` to
+// `end` (see parser.js), so their `run` is never called and `to` lists no inputs.
 
 import { colors } from './colors.js';
 import { LogoError } from './errors.js';
@@ -253,6 +256,51 @@ export const commands = [
     },
     example: { en: 'print 2 + 3 * 4', hu: 'kiír 2 + 3 * 4' },
     run: (ctx, [value]) => ctx.print(printed(value)),
+  },
+  {
+    id: 'to',
+    names: { en: ['to'], hu: ['tanuld'] },
+    inputs: [],
+    outputs: false,
+    doc: {
+      en: 'Teaches the turtle a new word: to name :input ... end. Then the name runs the instructions in between.',
+      hu: 'Új szót tanít a teknőcnek: tanuld név :bemenet ... vége. Ezután a név végrehajtja a köztük lévő utasításokat.',
+    },
+    example: {
+      en: 'to square :side repeat 4 [fd :side rt 90] end square 80',
+      hu: 'tanuld négyzet :oldal ismételd 4 [előre :oldal jobbra 90] vége négyzet 80',
+    },
+    run: () => {},
+  },
+  {
+    id: 'end',
+    names: { en: ['end'], hu: ['vége'] },
+    inputs: [],
+    outputs: false,
+    doc: {
+      en: 'Ends the instructions of a new word started with to.',
+      hu: 'Lezárja egy tanuld-dal kezdett új szó utasításait.',
+    },
+    example: {
+      en: 'to triangle repeat 3 [fd 80 rt 120] end triangle',
+      hu: 'tanuld háromszög ismételd 3 [előre 80 jobbra 120] vége háromszög',
+    },
+    run: () => {},
+  },
+  {
+    id: 'stop',
+    names: { en: ['stop'], hu: ['állj'] },
+    inputs: [],
+    outputs: false,
+    doc: {
+      en: 'Stops the procedure it is in right away: the instructions after it do not run.',
+      hu: 'Azonnal leállítja az eljárást, amelyben van: az utána következő utasítások nem futnak le.',
+    },
+    example: {
+      en: 'to line fd 50 stop fd 50 end line',
+      hu: 'tanuld vonal előre 50 állj előre 50 vége vonal',
+    },
+    run: (ctx) => ctx.stop(),
   },
 ];
 

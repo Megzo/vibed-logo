@@ -8,12 +8,15 @@
 // it drew, so an endless loop or a huge sum in a long loop cannot freeze the page.
 // `maxOutput` is the output budget: the characters the program may print, each line
 // counting one more for its line break. The print over it is a tooMuchOutput error, keeping
-// the lines before it, so the page never has to show more than that.
+// the lines before it, so the page never has to show more than that. Procedure calls and
+// the instruction lists they run nest at most `maxRunDepth` deep (tooDeep), so runaway
+// recursion never overflows the JavaScript stack.
 //
 // Values: numbers are JS numbers, quoted words strings without their quote, lists are
 // arrays of their items (nested lists are arrays too; a quoted word in a list keeps its
 // quote, as in UCBLogo). A command runs an instruction list it was given with
-// ctx.runList(list). Variables are kept in ctx.variables, by their folded name (see
+// ctx.runList(list), a procedure runs through ctx.runProcedure(), and `stop` ends the
+// procedure it is in with ctx.stop(). Variables are kept in ctx.variables, by their folded name (see
 // foldName() in commands.js), so :SZÁM, :szam and :szám are one variable.
 
 import { foldName } from './commands.js';
@@ -24,6 +27,8 @@ import { createTurtle } from './turtle.js';
 
 // Each input type: how to recognise a value of it, and the error code for one that is not.
 const inputTypes = {
+  // A procedure's input: any value.
+  any: { check: () => true, code: 'wrongInputType' },
   number: { check: (value) => typeof value === 'number', code: 'wrongInputType' },
   word: { check: (value) => typeof value === 'string', code: 'wrongInputType' },
   // An instruction list: a list from the source with a parsed body (see parser.js). The
@@ -136,7 +141,7 @@ function evaluate(node, ctx) {
         return value;
       });
       try {
-        return node.command.run(ctx, args);
+        return node.command.run(ctx, args, node);
       } catch (err) {
         // A command reports its own mistakes without a position: they belong to the call,
         // and get its position and its name as written.
@@ -147,6 +152,25 @@ function evaluate(node, ctx) {
       }
     }
   }
+}
+
+// Thrown by `stop` and caught by the procedure it stops. It is not an Error: it never
+// leaves run(), because stop outside a procedure is a notInProcedure error.
+const stopSignal = Object.freeze({ stop: true });
+
+// How many procedure calls and instruction lists may run inside each other. Each one
+// recurses in JavaScript, so a deeper run (runaway recursion) is a tooDeep error well
+// before the JavaScript stack overflows. An engine whose stack is too small even for that
+// overflows first: run() turns that into tooDeep too (see isStackOverflow()).
+export const maxRunDepth = 500;
+
+// Whether `err` is the engine's stack overflow: a RangeError in V8 and JavaScriptCore, an
+// InternalError in SpiderMonkey. Other RangeErrors are bugs and are not caught.
+function isStackOverflow(err) {
+  return (
+    (err instanceof RangeError || err?.name === 'InternalError') &&
+    /call stack|too much recursion/i.test(err.message)
+  );
 }
 
 export const defaultMaxSteps = 1_000_000;
@@ -179,18 +203,74 @@ export function run(source, { bounds = null, maxSteps = defaultMaxSteps, maxOutp
     lists: new Map(),
     // The parsed instructions of each instruction list value, for runList().
     bodies: new WeakMap(),
+    // How many procedure calls and instruction lists are running inside each other, and
+    // how many of them are procedure calls.
+    depth: 0,
+    procedureDepth: 0,
     runList(list) {
-      for (const instruction of ctx.bodies.get(list)) evaluate(instruction, ctx);
+      enter();
+      try {
+        for (const instruction of ctx.bodies.get(list)) evaluate(instruction, ctx);
+      } finally {
+        ctx.depth--;
+      }
+    },
+    // The innermost procedure call an error came out of, the position for a stack overflow.
+    errorCall: null,
+    // Runs a procedure with its inputs bound to `args`, for the call node `call`. Scope is
+    // dynamic, as in UCBLogo: an input is a variable while the procedure runs, also for the
+    // procedures it calls, and the variable gets back the value it had (or has none again)
+    // when it ends.
+    runProcedure(procedure, args, call) {
+      enter();
+      ctx.procedureDepth++;
+      const { variables } = ctx;
+      const saved = procedure.inputs.map(({ name }, i) => {
+        const key = foldName(name);
+        const had = variables.has(key);
+        const old = variables.get(key);
+        variables.set(key, args[i]);
+        return { key, had, old };
+      });
+      try {
+        for (const instruction of procedure.body) evaluate(instruction, ctx);
+      } catch (err) {
+        if (err === stopSignal) return;
+        // Only an assignment: near a stack overflow, a function call here could overflow too.
+        ctx.errorCall ??= call;
+        throw err;
+      } finally {
+        for (const { key, had, old } of saved.reverse()) {
+          if (had) variables.set(key, old);
+          else variables.delete(key);
+        }
+        ctx.procedureDepth--;
+        ctx.depth--;
+      }
+    },
+    stop() {
+      if (ctx.procedureDepth === 0) throw new LogoError('notInProcedure');
+      throw stopSignal;
     },
   };
+  // One level deeper into procedure calls and instruction lists.
+  function enter() {
+    if (ctx.depth === maxRunDepth) throw new LogoError('tooDeep');
+    ctx.depth++;
+  }
   let error = null;
   try {
     // A syntax error means nothing runs; a runtime error keeps what was drawn before it.
     const program = parse(tokenize(source));
     for (const instruction of program) evaluate(instruction, ctx);
   } catch (err) {
-    if (!(err instanceof LogoError)) throw err;
-    error = err;
+    if (err instanceof LogoError) error = err;
+    else if (isStackOverflow(err)) {
+      // The stack was too small for maxRunDepth: tooDeep at the procedure call that was
+      // running, keeping what was drawn and printed.
+      const call = ctx.errorCall;
+      error = new LogoError('tooDeep', call ? { name: call.name } : {}, call?.line ?? null, call?.col ?? null);
+    } else throw err;
   }
   return { turtle: ctx.turtle, segments: ctx.segments, output: ctx.output, error };
 }

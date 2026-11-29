@@ -32,7 +32,7 @@ test('folding drops case and accents', () => {
 });
 
 test('the registered primitives are exactly the ones built so far, with their aliases', () => {
-  // Issues #1, #3, #4, #5 and #6 so far. Later issues extend this list with the commands they add.
+  // Issues #1, #3, #4, #5, #6 and #7 so far. Later issues extend this list with the commands they add.
   assert.deepEqual(
     commands.map(({ id, names }) => ({ id, names })),
     [
@@ -55,6 +55,9 @@ test('the registered primitives are exactly the ones built so far, with their al
       { id: 'setpencolor', names: { en: ['setpencolor', 'setpc'], hu: ['tollszín', 'tsz'] } },
       { id: 'make', names: { en: ['make'], hu: ['legyen'] } },
       { id: 'print', names: { en: ['print', 'pr'], hu: ['kiír', 'ki'] } },
+      { id: 'to', names: { en: ['to'], hu: ['tanuld'] } },
+      { id: 'end', names: { en: ['end'], hu: ['vége'] } },
+      { id: 'stop', names: { en: ['stop'], hu: ['állj'] } },
     ],
   );
 });
@@ -157,6 +160,41 @@ const exampleShows = {
     const expected = run(`make "x ${after} fd :x`).turtle.y;
     return (output.length === 1 && output[0] === String(expected)) || 'it does not print its value';
   },
+  // The definition alone, up to its end, draws nothing; calling the procedure draws.
+  to: ({ segments }, { through, after }) => {
+    const definition = run(cutAtEnd(through + after).through);
+    return (definition.error === null && definition.segments.length === 0 && segments.length > 0) ||
+      'its definition alone draws something, or calling the procedure draws nothing';
+  },
+  // Without it the procedure is never ended; with it, it is defined and draws when called.
+  end: ({ segments }, { before, through }) => {
+    const defined = run(through);
+    return (run(before).error?.code === 'missingEnd' &&
+      defined.error === null &&
+      defined.segments.length === 0 &&
+      segments.length > 0) ||
+      'without it the procedure has no end, or calling the procedure draws nothing';
+  },
+  // The instructions between it and the end of its procedure would draw, but do not run.
+  stop: (result, { before, after }) => {
+    const rest = after.slice(cutAtEnd(after).before.length);
+    const stopped = run(before + rest);
+    const unstopped = run(before + after);
+    return (JSON.stringify(result) === JSON.stringify(stopped) &&
+      unstopped.segments.length > stopped.segments.length) ||
+      'the instructions after it in its procedure are not skipped, or would draw nothing';
+  },
+};
+
+// The `end` names of both languages, folded.
+const endNames = new Set(
+  commands.filter(({ id }) => id === 'end').flatMap(({ names }) => [...names.en, ...names.hu]).map(foldName),
+);
+
+// A source split around the first `end` in it, as splitAt does.
+const cutAtEnd = (source) => {
+  const tokens = tokenize(source);
+  return splitAt(source, tokens, tokens.findIndex((t) => t.type === 'word' && endNames.has(foldName(t.value))));
 };
 
 // Where a token starts in its source, as a string index: its line and column (1-based,
@@ -225,10 +263,19 @@ test('every command example uses the command and does what it shows, in both lan
 test('every command example uses only names of its own language', () => {
   for (const lang of ['en', 'hu']) {
     const names = new Set(commands.flatMap((command) => command.names[lang].map(foldName)));
+    const toNames = new Set(commands.find(({ id }) => id === 'to').names[lang].map(foldName));
     for (const command of commands) {
-      for (const token of tokenize(command.example[lang])) {
+      const tokens = tokenize(command.example[lang]);
+      // Besides the primitives, the procedures the example defines with to of its language.
+      const defined = new Set(
+        tokens
+          .filter((token, i) => i > 0 && tokens[i - 1].type === 'word' && toNames.has(foldName(tokens[i - 1].value)))
+          .map((token) => foldName(token.value)),
+      );
+      for (const token of tokens) {
         if (token.type !== 'word') continue;
-        assert.ok(names.has(foldName(token.value)), `${command.id} (${lang}): ${token.value}`);
+        const name = foldName(token.value);
+        assert.ok(names.has(name) || defined.has(name), `${command.id} (${lang}): ${token.value}`);
       }
     }
   }

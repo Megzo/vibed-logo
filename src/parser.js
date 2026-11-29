@@ -31,8 +31,19 @@
 // instruction list. A list's tokens are read once, into its node and the nodes of the
 // lists inside it; its body is then parsed from those items, reusing the nested nodes, so
 // parsing stays linear in the size of the program however deep the lists are nested.
+//
+// Procedures: `to name :input ... end` at the top level of the program (not inside [ ])
+// defines a procedure; its name and inputs are on the line of its `to`, as in
+// UCBLogo, so the body starts on the next line at the latest. All definitions are collected
+// before anything is parsed, so a procedure can be called above its definition, and a call
+// to it parses by its number of inputs like a primitive's. A definition is cut out of the program's tokens: the program is
+// the stretches of instructions between the definitions, each parsed on its own, so a call
+// cannot take its inputs from across a definition. A procedure is a command object like the
+// primitives' (see commands.js), with `procedure: true`, inputs of type 'any' named after
+// its input variables, and `body`, its parsed instructions; it outputs nothing (`output` is
+// later work). Its name is matched through foldName(), and may not be a primitive's.
 
-import { lookup } from './commands.js';
+import { foldName, lookup } from './commands.js';
 import { LogoError } from './errors.js';
 
 function nodeText(node) {
@@ -56,7 +67,97 @@ const precedence = { '+': 1, '-': 1, '*': 2, '/': 2 };
 // so a deeper program is a tooDeep error rather than a stack overflow.
 export const maxDepth = 100;
 
+const isKeyword = (token, id) => token.type === 'word' && lookup(token.value)?.id === id;
+
+// Splits the program's tokens into the stretches of instructions ({ start, end }, token
+// indexes) and the procedure definitions between them (with `to`, the definition's first
+// token), in order. A `to` inside [ ] does not start one: the parser reports it.
+function splitDefinitions(tokens) {
+  const parts = [];
+  let start = 0;
+  let depth = 0;
+  for (let at = 0; at < tokens.length; at++) {
+    const token = tokens[at];
+    if (token.type === '[') depth++;
+    else if (token.type === ']') depth = Math.max(0, depth - 1);
+    else if (depth === 0 && isKeyword(token, 'to')) {
+      parts.push({ start, end: at });
+      const definition = readDefinition(tokens, at);
+      parts.push(definition);
+      at = definition.end;
+      start = at + 1;
+    }
+  }
+  parts.push({ start, end: tokens.length });
+  return parts;
+}
+
+// The definition starting at the `to` at `at`: its name token, its input tokens, and where
+// its body starts and its `end` is (token indexes). The `end` is the first one outside the
+// body's [ ]; a `to` before it means this definition was never ended.
+function readDefinition(tokens, at) {
+  const to = tokens[at];
+  const nameToken = tokens[at + 1];
+  // The name is on the line of the `to`, like the inputs after it.
+  if (nameToken?.type !== 'word' || nameToken.line !== to.line) throw new LogoError('noProcedureName', { name: to.value }, to.line, to.col);
+  let pos = at + 2;
+  const inputs = [];
+  // The header ends with its line, as in UCBLogo: a variable on the next line is the body's.
+  while (pos < tokens.length && tokens[pos].type === 'variable' && tokens[pos].line === nameToken.line) {
+    inputs.push(tokens[pos++]);
+  }
+  const bodyStart = pos;
+  // The positions of the [ of the body not closed yet, innermost last.
+  const open = [];
+  for (; pos < tokens.length; pos++) {
+    const token = tokens[pos];
+    if (token.type === '[') open.push(pos);
+    else if (token.type === ']') open.pop();
+    else if (open.length === 0 && isKeyword(token, 'end')) return { to, nameToken, inputs, bodyStart, end: pos };
+    else if (open.length === 0 && isKeyword(token, 'to')) break;
+  }
+  // A [ never closed that hides an end after it is the mistake; with no end at all, the
+  // missing end is.
+  if (pos === tokens.length && open.length > 0) {
+    const hidesEnd = tokens.slice(open[0]).some((token) => isKeyword(token, 'end'));
+    const unclosed = tokens[open.at(-1)];
+    if (hidesEnd) throw new LogoError('unmatchedBracket', { bracket: '[' }, unclosed.line, unclosed.col);
+  }
+  throw new LogoError('missingEnd', { name: nameToken.value }, to.line, to.col);
+}
+
+// The procedure a definition makes, without its body yet.
+function makeProcedure({ nameToken, inputs }) {
+  const procedure = {
+    procedure: true,
+    name: nameToken.value,
+    inputs: inputs.map((token) => ({ name: token.value, type: 'any' })),
+    outputs: false,
+    body: null,
+    run: (ctx, args, call) => ctx.runProcedure(procedure, args, call),
+  };
+  return procedure;
+}
+
 export function parse(tokens) {
+  const parts = splitDefinitions(tokens);
+  // The procedures the program defines, by their folded names.
+  const procedures = new Map();
+  for (const part of parts) {
+    if (!part.to) continue;
+    const { nameToken } = part;
+    if (lookup(nameToken.value)) {
+      throw new LogoError('primitiveRedefined', { name: nameToken.value }, nameToken.line, nameToken.col);
+    }
+    const key = foldName(nameToken.value);
+    if (procedures.has(key)) {
+      throw new LogoError('alreadyDefined', { name: nameToken.value }, nameToken.line, nameToken.col);
+    }
+    part.procedure = makeProcedure(part);
+    procedures.set(key, part.procedure);
+  }
+  const find = (name) => lookup(name) ?? procedures.get(foldName(name)) ?? null;
+
   // The sequence instructions are parsed from, and the position in it: the program's
   // tokens, or the items of the instruction list being parsed. A call's inputs cannot
   // reach past the end of it.
@@ -71,22 +172,23 @@ export function parse(tokens) {
     depth++;
   }
 
-  // Reads the list starting at the [ at `pos` in the program's tokens.
+  // Reads the list starting at the [ at `pos`, in a stretch of the program's tokens (only
+  // those have [ and ] tokens; an instruction list's items have list nodes instead).
   function parseList() {
-    const open = tokens[pos++];
+    const open = items[pos++];
     enter(open);
-    const items = [];
-    while (pos < tokens.length) {
-      const token = tokens[pos];
+    const listItems = [];
+    while (pos < items.length) {
+      const token = items[pos];
       if (token.type === ']') {
         pos++;
         depth--;
-        return { type: 'list', items, line: open.line, col: open.col };
+        return { type: 'list', items: listItems, line: open.line, col: open.col };
       }
       if (token.type === '[') {
-        items.push(parseList());
+        listItems.push(parseList());
       } else {
-        items.push(token);
+        listItems.push(token);
         pos++;
       }
     }
@@ -115,8 +217,11 @@ export function parse(tokens) {
   }
 
   function lookupCommand(token) {
-    const command = lookup(token.value);
+    const command = find(token.value);
     if (!command) throw new LogoError('unknownCommand', { name: token.value }, token.line, token.col);
+    // A `to` or `end` left here is not one that starts or ends a definition.
+    if (command.id === 'to') throw new LogoError('toInsideList', { name: token.value }, token.line, token.col);
+    if (command.id === 'end') throw new LogoError('endWithoutTo', { name: token.value }, token.line, token.col);
     return command;
   }
 
@@ -136,7 +241,7 @@ export function parse(tokens) {
   function parseListInput(callToken) {
     const token = items[pos];
     if (token.type === '[' || token.type === 'list') return parseInstructionList();
-    if (token.type === 'word' && lookup(token.value)?.outputs === false) {
+    if (token.type === 'word' && find(token.value)?.outputs === false) {
       throw new LogoError('notAList', { name: callToken.value, value: token.value }, token.line, token.col);
     }
     // `repeat 2 ([fd 10])`: parentheses keep the list an instruction list.
@@ -261,7 +366,7 @@ export function parse(tokens) {
     let at = pos;
     while (at < items.length && at - pos <= maxDepth && items[at].type === '(') at++;
     const token = items[at];
-    return token?.type === 'word' && lookup(token.value)?.outputs === false;
+    return token?.type === 'word' && find(token.value)?.outputs === false;
   }
 
   function parseInstruction() {
@@ -286,5 +391,16 @@ export function parse(tokens) {
     return instructions;
   }
 
-  return parseInstructions();
+  // The stretches of instructions, each on its own, and the body of each definition.
+  const program = [];
+  for (const part of parts) {
+    items = part.to ? tokens.slice(part.bodyStart, part.end) : tokens.slice(part.start, part.end);
+    pos = 0;
+    const instructions = parseInstructions();
+    if (part.to) part.procedure.body = instructions;
+    // Appended one by one: spreading a huge array into push() goes over the engine's
+    // limit on the number of arguments.
+    else for (const instruction of instructions) program.push(instruction);
+  }
+  return program;
 }
