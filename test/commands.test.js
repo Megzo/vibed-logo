@@ -32,7 +32,7 @@ test('folding drops case and accents', () => {
 });
 
 test('the registered primitives are exactly the ones built so far, with their aliases', () => {
-  // Issues #1 and #3 so far. Later issues extend this list with the commands they add.
+  // Issues #1, #3 and #4 so far. Later issues extend this list with the commands they add.
   assert.deepEqual(
     commands.map(({ id, names }) => ({ id, names })),
     [
@@ -47,6 +47,8 @@ test('the registered primitives are exactly the ones built so far, with their al
       },
       { id: 'hideturtle', names: { en: ['hideturtle', 'ht'], hu: ['elrejt'] } },
       { id: 'showturtle', names: { en: ['showturtle', 'st'], hu: ['megmutat'] } },
+      { id: 'repeat', names: { en: ['repeat'], hu: ['ismételd', 'ism'] } },
+      { id: 'repcount', names: { en: ['repcount'], hu: ['ismszám'] } },
     ],
   );
 });
@@ -103,6 +105,19 @@ const exampleShows = {
   showturtle: (result, { before, through }) =>
     (!run(before).turtle.visible && run(through).turtle.visible) ||
     'the turtle is not hidden right before it and shown right after it',
+  // The drawing is its instruction list's, run more than once.
+  repeat: ({ segments }, { after }) => {
+    const once = run(after.slice(after.indexOf('[') + 1, after.lastIndexOf(']'))).segments;
+    return (once.length > 0 && segments.length >= 2 * once.length) ||
+      'it does not draw its instruction list more than once';
+  },
+  // Each round goes one step further than the one before: 1, 2, 3, ...
+  repcount: ({ segments }) =>
+    (segments.length > 1 &&
+      segments.every(
+        ({ x1, y1, x2, y2 }, i) => Math.abs(Math.hypot(x2 - x1, y2 - y1) - (i + 1)) < 1e-9,
+      )) ||
+    'its lines do not grow by one step each round',
 };
 
 test('every command example uses the command and does what it shows, in both languages', () => {

@@ -4,12 +4,14 @@
 // Each entry:
 //   id       stable identifier (the main English name)
 //   names    { en: [...], hu: [...] }, the first name of each list is the main one
-//   inputs   [{ name: { en, hu }, type }], type is 'number' for now
+//   inputs   [{ name: { en, hu }, type }], type is 'number' or 'list'; a literal list
+//            given to a 'list' input is an instruction list (see parser.js)
 //   outputs  true if the command reports a value (can be used as an input)
 //   doc      { en, hu }, one line each
 //   example  { en, hu }, a short program in each language that runs without errors
-//   run      (ctx, args) => value, ctx is { turtle, segments }
+//   run      (ctx, args) => value, ctx is { turtle, segments, bounds, repcounts, runList }
 
+import { LogoError } from './errors.js';
 import { back, clearScreen, forward, home, left, turn } from './turtle.js';
 
 export const commands = [
@@ -111,6 +113,51 @@ export const commands = [
     example: { en: 'ht fd 100 st', hu: 'elrejt előre 100 megmutat' },
     run: ({ turtle }) => {
       turtle.visible = true;
+    },
+  },
+  {
+    id: 'repeat',
+    names: { en: ['repeat'], hu: ['ismételd', 'ism'] },
+    inputs: [
+      { name: { en: 'times', hu: 'hányszor' }, type: 'number' },
+      { name: { en: 'instructions', hu: 'utasítások' }, type: 'list' },
+    ],
+    outputs: false,
+    doc: {
+      en: 'Runs the instructions in the [ ] the given number of times.',
+      hu: 'A [ ] közötti utasításokat a megadott számszor végrehajtja.',
+    },
+    example: { en: 'repeat 4 [fd 100 rt 90]', hu: 'ismételd 4 [előre 100 jobbra 90]' },
+    // A count that is not whole runs the list as many whole times as fit, a count below 1
+    // not at all. An empty list does nothing however often it runs, so it is not run: a
+    // huge count would loop without a single call to count against the step budget.
+    run: (ctx, [times, list]) => {
+      if (list.length === 0) return;
+      const { repcounts } = ctx;
+      repcounts.push(0);
+      try {
+        for (let count = 1; count <= times; count++) {
+          repcounts[repcounts.length - 1] = count;
+          ctx.runList(list);
+        }
+      } finally {
+        repcounts.pop();
+      }
+    },
+  },
+  {
+    id: 'repcount',
+    names: { en: ['repcount'], hu: ['ismszám'] },
+    inputs: [],
+    outputs: true,
+    doc: {
+      en: 'Gives back which round of the innermost repeat is running: 1, 2, 3, ...',
+      hu: 'Megadja, hányadik körénél tart a legbelső ismételd: 1, 2, 3, ...',
+    },
+    example: { en: 'repeat 50 [fd repcount rt 90]', hu: 'ismételd 50 [előre ismszám jobbra 90]' },
+    run: ({ repcounts }) => {
+      if (repcounts.length === 0) throw new LogoError('notInRepeat');
+      return repcounts.at(-1);
     },
   },
 ];

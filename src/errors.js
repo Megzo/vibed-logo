@@ -10,6 +10,10 @@ const messages = {
   wrongInputType: ({ name, value, expected }) =>
     `${name} needs a ${expected} as input, but got ${value}.`,
   numberTooBig: () => 'That number is too big for me.',
+  notAList: ({ name, value }) => `${name} needs a list in [ ] as input, but got ${value}.`,
+  notInRepeat: ({ name }) => `${name} only works inside a loop.`,
+  tooLong: () => 'This program runs too long, so I stopped it.',
+  tooDeep: () => 'There are too many [ ] inside each other here.',
   unmatchedBracket: ({ bracket }) =>
     bracket === '[' ? 'This [ is never closed with a ].' : 'This ] has no [ to close.',
 };

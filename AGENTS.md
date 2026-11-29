@@ -22,10 +22,21 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   `10fd` is a word. The source is scanned by Unicode code point: columns count code points,
   and an emoji is one character.
 - `src/parser.js`: tokens to `call` / `number` / `list` nodes, using the command table for
-  arities. Syntax errors are thrown here, so nothing runs.
-- `src/interpreter.js`: `run(source, { bounds })` returns `{ turtle, segments, error }`,
-  never throws for user mistakes. Input types are checked here, at run time. `bounds` is
-  `{ width, height }` of the fence (see Rules); without it the turtle is not fenced.
+  arities. Syntax errors are thrown here, so nothing runs. A `[ ... ]` given to a
+  `list`-typed input is an instruction list: its items are also parsed into `body`, so a
+  mistake inside it is a syntax error too. An instruction must be a command that outputs
+  nothing: a number, a list or a reporter call (`repcount`) there is a `noCommand` syntax
+  error, at the top level and in an instruction list alike. Lists nest at most `maxDepth`
+  (100) deep; the `[` one deeper is a `tooDeep` syntax error, so parsing and running never
+  overflow the stack. Parsing is linear in the program size: a list's tokens are read once,
+  and an instruction list's `body` is parsed from its `items`, reusing the nested list nodes.
+- `src/interpreter.js`: `run(source, { bounds, maxSteps })` returns
+  `{ turtle, segments, error }`, never throws for user mistakes. Input types (`number`,
+  `list`) are checked here, at run time. `bounds` is `{ width, height }` of the fence (see
+  Rules); without it the turtle is not fenced. `maxSteps` (default 1,000,000) is the step
+  budget: every primitive call is one step, and the call over it is a `tooLong` error.
+  A command runs an instruction list it got as input with `ctx.runList(list)`. Each list
+  in the source is built once per run and its value shared, so no command may change a list.
 - `src/commands.js`: the command table, `foldName()` and `lookup()`.
 - `src/i18n.js`: the UI strings in both languages and `translate(lang, key, params)`.
 - `src/turtle.js`: turtle state and moves. `src/errors.js`: `LogoError` and its messages.
@@ -68,7 +79,9 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   wiring is smoke-tested in `test/app.test.js` with a hand-made fake DOM and canvas (no
   jsdom, no browser).
 - A command reports its own runtime mistakes as `LogoError`s without a position; the
-  interpreter fills in the position of the call. Movement never rounds coordinates, and a
+  interpreter fills in the position of the call and adds its `name` as written to `params`.
+- A loop must make at least one primitive call per round, so the step budget can stop it
+  (`repeat` skips an empty list). Movement never rounds coordinates, and a
   distance or end point that is not a finite number is `numberTooBig`.
 - The fence is the edge of the visible canvas: `app.js` passes the canvas CSS size as
   `run(source, { bounds: { width, height } })`, centred on the origin, and reruns the last

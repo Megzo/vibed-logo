@@ -14,6 +14,12 @@ test('each mistake has its own error code and a readable English message', () =>
     ['fd [1', 'unmatchedBracket', 'This [ is never closed with a ].'],
     ['fd 1]', 'unmatchedBracket', 'This ] has no [ to close.'],
     ['fd 1' + '0'.repeat(400), 'numberTooBig', 'That number is too big for me.'],
+    ['repeat 4 fd 10', 'notAList', 'repeat needs a list in [ ] as input, but got fd.'],
+    ['repeat 4 10', 'notAList', 'repeat needs a list in [ ] as input, but got 10.'],
+    ['fd repcount', 'notInRepeat', 'repcount only works inside a loop.'],
+    ['e ISMSZÁM', 'notInRepeat', 'ISMSZÁM only works inside a loop.'],
+    ['repeat 10000000 [fd 1]', 'tooLong', 'This program runs too long, so I stopped it.'],
+    ['fd ' + '['.repeat(101), 'tooDeep', 'There are too many [ ] inside each other here.'],
   ];
   for (const [source, code, message] of cases) {
     const label = source.slice(0, 20);

@@ -44,6 +44,8 @@ const programPairs = [
   ['rt 90 fd 30 home', 'j 90 e 30 haza'],
   ['fd 40 clearscreen rt 90 fd 10 cs bk 5', 'e 40 törölképernyő j 90 e 10 tk h 5'],
   ['hideturtle fd 10 ht showturtle st', 'elrejt e 10 elrejt megmutat megmutat'],
+  ['repeat 4 [fd 10 rt 90]', 'ismételd 4 [e 10 j 90]'],
+  ['repeat 3 [repeat 2 [fd repcount rt 60] rt 10]', 'ism 3 [ismételd 2 [e ismszám j 60] j 10]'],
 ];
 
 test('the program pairs use every name of every command', () => {
