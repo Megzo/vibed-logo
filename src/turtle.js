@@ -1,5 +1,7 @@
 // Turtle state in Logo coordinates: origin in the centre, y grows upwards, heading 0 is
-// north and grows clockwise, in degrees. One step is one CSS pixel.
+// north and grows clockwise, in degrees. One step is one CSS pixel. Every change the
+// drawing shows (a move, a turn, clearscreen, hiding or showing the turtle) is recorded in
+// `ctx.states` (states.js) once it is made, so the drawing can be replayed.
 
 import { colors } from './colors.js';
 import { LogoError } from './errors.js';
@@ -119,17 +121,20 @@ function move(ctx, distance, input) {
   draw(ctx, x1, y1, x2, y2);
   turtle.x = x2;
   turtle.y = y2;
+  ctx.states.record(turtle);
 }
 
 // Turns the turtle clockwise by `degrees` (counter-clockwise if negative). The heading is
 // kept in [0, 360), with plain arithmetic: whole turns are taken off the angle first (`%` is
 // exact), and the float noise this leaves is absorbed by direction() and the fence. An angle
 // that is not a finite number is a numberTooBig LogoError.
-export function turn({ turtle }, degrees) {
+export function turn(ctx, degrees) {
+  const { turtle } = ctx;
   checkFinite(degrees);
   const next = (((turtle.heading + (degrees % 360)) % 360) + 360) % 360;
   // A -0, or a sum that rounds up to 360, is north: 0.
   turtle.heading = next === 360 || next === 0 ? 0 : next;
+  ctx.states.record(turtle);
 }
 
 // Moves the turtle backwards, without turning it: a forward move of -distance.
@@ -151,11 +156,21 @@ export function home(ctx) {
   const { turtle } = ctx;
   draw(ctx, turtle.x, turtle.y, 0, 0);
   Object.assign(turtle, { x: 0, y: 0, heading: 0 });
+  ctx.states.record(turtle);
 }
 
 // Erases the drawing and sends the turtle home without drawing (UCBLogo's CLEARSCREEN,
-// HOME and CLEAN together). Whether the turtle is shown and the pen do not change.
-export function clearScreen({ turtle, segments }) {
+// HOME and CLEAN together). Whether the turtle is shown and the pen do not change. The
+// erased segments are kept in the states, for a replay of the drawing.
+export function clearScreen({ turtle, segments, states }) {
+  states.erase();
   segments.length = 0;
   Object.assign(turtle, { x: 0, y: 0, heading: 0 });
+  states.record(turtle);
+}
+
+// Shows or hides the turtle. It moves and draws all the same.
+export function setVisible({ turtle, states }, visible) {
+  turtle.visible = visible;
+  states.record(turtle);
 }

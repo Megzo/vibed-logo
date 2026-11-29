@@ -22,7 +22,7 @@
 
 import { colors } from './colors.js';
 import { LogoError } from './errors.js';
-import { back, clearScreen, forward, home, left, setPenSize, turn } from './turtle.js';
+import { back, clearScreen, forward, home, left, setPenSize, setVisible, turn } from './turtle.js';
 
 export const commands = [
   {
@@ -114,9 +114,7 @@ export const commands = [
       hu: 'Elrejti a teknőcöt. Továbbra is mozog és rajzol.',
     },
     example: { en: 'fd 100 ht', hu: 'előre 100 elrejt' },
-    run: ({ turtle }) => {
-      turtle.visible = false;
-    },
+    run: (ctx) => setVisible(ctx, false),
   },
   {
     id: 'showturtle',
@@ -129,9 +127,7 @@ export const commands = [
       hu: 'Újra megmutatja a teknőcöt, ha el volt rejtve.',
     },
     example: { en: 'ht fd 100 st', hu: 'elrejt előre 100 megmutat' },
-    run: ({ turtle }) => {
-      turtle.visible = true;
-    },
+    run: (ctx) => setVisible(ctx, true),
   },
   {
     id: 'repeat',

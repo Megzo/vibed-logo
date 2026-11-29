@@ -1,6 +1,7 @@
 // run(source, { bounds, maxSteps, maxOutput, random }) executes a whole program from a clean state
-// and returns { turtle, segments, output, error }: `output` is the lines the program
-// printed, as strings. It never throws for user mistakes: a LogoError comes back in
+// and returns { turtle, segments, output, error, states }: `output` is the lines the program
+// printed, as strings, and `states` the turtle after each change the drawing shows, to
+// replay it (states.js). It never throws for user mistakes: a LogoError comes back in
 // `error`. `bounds` ({ width, height } in steps, centred on the origin) is the fence:
 // the visible canvas, which the turtle cannot leave. Without it the turtle is not fenced.
 // `maxSteps` is the step budget: a program that makes more steps (primitive calls,
@@ -25,6 +26,7 @@ import { falseWord, foldName, isBoolean, trueWord } from './commands.js';
 import { LogoError } from './errors.js';
 import { tokenize, wordNumber } from './lexer.js';
 import { parse } from './parser.js';
+import { createStates } from './states.js';
 import { createTurtle } from './turtle.js';
 
 // Each input type: how to recognise a value of it, and the error code for one that is not.
@@ -241,12 +243,15 @@ export function run(
   source,
   { bounds = null, maxSteps = defaultMaxSteps, maxOutput = defaultMaxOutput, random = Math.random } = {},
 ) {
+  const segments = [];
   const ctx = {
     // Where random numbers come from: a function giving a number from 0 up to 1, as
     // Math.random does.
     random,
     turtle: createTurtle(),
-    segments: [],
+    segments,
+    // The turtle after each change the drawing shows, to replay it (states.js).
+    states: createStates(segments),
     // The lines printed so far, how many characters they take (each with its line break),
     // and how many they may take.
     output: [],
@@ -339,5 +344,5 @@ export function run(
       error = new LogoError('tooDeep', call ? { name: call.name } : {}, call?.line ?? null, call?.col ?? null);
     } else throw err;
   }
-  return { turtle: ctx.turtle, segments: ctx.segments, output: ctx.output, error };
+  return { turtle: ctx.turtle, segments, output: ctx.output, error, states: ctx.states };
 }

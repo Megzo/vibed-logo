@@ -62,7 +62,8 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   lookup as primitives, after them. `to` and `end` are table entries for their names only:
   their `run` is never called. A body is a syntax-checked sequence even if never called.
 - `src/interpreter.js`: `run(source, { bounds, maxSteps, maxOutput, random })` returns
-  `{ turtle, segments, output, error }` (`output`: the printed lines, as strings), never
+  `{ turtle, segments, output, error, states }` (`output`: the printed lines, as strings;
+  `states`: see `src/states.js`), never
   throws for user mistakes. Input types (`number`, `word`, `numberOrWord`, `boolean`, `list`)
   are checked here, at run time; a `boolean` (a condition) is only the word `true` or
   `false`, in any case (`trueWord`/`isBoolean()` in `commands.js`), else `notABoolean`.
@@ -207,11 +208,27 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   at the canvas size and pixel ratio, with `{ background: '#ffffff', showTurtle: false }`;
   no blob from `toBlob()` is `exportPngFailed`.
 - `src/turtle.js`: turtle state (`x`, `y`, `heading`, `visible`, `penDown`, `penColor`,
-  `penSize`) and moves. `src/errors.js`: `LogoError`, whose `message` is `errorMessage('en')`.
+  `penSize`) and moves. Every change the drawing shows (a move, a turn, `home`,
+  `clearscreen`, hiding or showing the turtle) goes through it and ends with
+  `ctx.states.record(turtle)`; a pen change records nothing. `src/states.js`: those states,
+  compact (typed arrays, no object per state: a run may make a million), `length`, `at(i)`
+  (`{ x, y, heading, visible }`) and `frame(count)`, the `{ turtle, segments }` after the
+  first `count` states (0: the empty canvas, the turtle at home; `length`: the whole run).
+  `clearscreen` hands the segments it erases to `states.erase()` first, so a replay shows them. `src/errors.js`: `LogoError`, whose `message` is `errorMessage('en')`.
 - `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports
   `init(document, window)`, called from `index.html`; `render(canvas, result, size, dpr)`
   gets the canvas CSS size and the pixel ratio passed in, so neither reads DOM globals.
   It scales each axis by the rounded backing-buffer size over the CSS size, not by `dpr`.
+  The speed switch (`data-speed`: instant, fast, slow; stored in `localStorage`) decides how
+  a Run is shown: instant draws the result at once; fast and slow replay `states.frame()`
+  on `requestAnimationFrame` by elapsed time (`statesPerSecond`, the whole gap between two
+  repaints, but none of the time the page was hidden: `visibilitychange`; each repaint
+  drawing the frame of the rerun when a resize reran the program; a speed switch first
+  counts the time since the last repaint at the old speed, so each speed paces only its own
+  time). `init(document, window, { requestAnimationFrame, cancelAnimationFrame, now })`
+  takes the repaints and their clock (`performance.now()`), as tests pass fake ones. A new
+  Run starts over; an edit, an Open, a shared link or switching to instant stops the replay
+  and draws the whole result; PNG and SVG always export the whole result.
   An error with a line makes the status line focusable (`tabindex`, a `title` hint); a
   click or Enter on it selects that line of the editor (LF, CRLF and CR end a line). An
   edit (`input` on the editor) drops that line, the `tabindex` and the hint, but keeps the

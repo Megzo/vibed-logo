@@ -189,6 +189,37 @@ body {
   color: var(--accent-dark);
 }
 
+/* How fast the turtle draws: three buttons in one pill, the pressed one is the speed. */
+.speed-switch {
+  display: inline-flex;
+  margin: 4px 10px;
+  padding: 2px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+
+.speed-switch button {
+  padding: 1px 10px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.8rem;
+  font-weight: 600;
+  line-height: 1.25;
+  cursor: pointer;
+}
+
+.speed-switch button:hover {
+  color: var(--accent-dark);
+}
+
+.speed-switch button[aria-pressed='true'] {
+  background: var(--accent);
+  color: #fff;
+}
+
 /* The editor always keeps room for four lines of code; the output panel under it gives way
    first. */
 #editor {

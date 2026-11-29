@@ -2,7 +2,10 @@
 // panel and in the status line, and fills in the UI strings in the chosen language. `init(document, window)`
 // is called by index.html; the smoke test calls it with a fake DOM, and may pass
 // `{ newSeed }`, the function giving the seed of each Run's random numbers: an unsigned
-// 32-bit integer (not a fraction like Math.random() gives, which seededRandom() makes 0).
+// 32-bit integer (not a fraction like Math.random() gives, which seededRandom() makes 0),
+// and `{ requestAnimationFrame, cancelAnimationFrame }`, the repaints the turtle draws on
+// at slow and fast speed (by default the window's own), and `{ now }`, the clock their
+// times are on (by default `window.performance.now()`).
 
 import { commands } from './commands.js';
 import { examples } from './examples.js';
@@ -41,13 +44,37 @@ const pictureBackground = '#ffffff';
 // A new seed for a Run's random numbers: a whole number from 0 up to 2^32 - 1.
 const randomSeed = () => Math.floor(Math.random() * 2 ** 32);
 
-export function init(document, window, { newSeed = randomSeed } = {}) {
+// How fast the turtle draws, as the speed switch says, kept in localStorage: at instant
+// speed a Run shows the whole drawing at once; at fast and slow speed it replays the run's
+// states (states.js), this many a second, the turtle drawn at each. Fast is one state a
+// repaint on a usual 60 Hz screen. The pace is by the clock, not one state a repaint, on
+// purpose: a drawing takes as long on any screen. A slow screen may skip a state between
+// two repaints, but each frame has every line drawn so far, so only a turtle pose is
+// skipped, never a line.
+const speeds = ['instant', 'fast', 'slow'];
+const speedKey = 'vibedLogo.speed';
+// The whole time between two repaints counts while the page is visible, however long; a
+// hidden tab gets no repaints, and the time it was hidden does not count: its drawing goes
+// on where it was when the tab is back.
+const statesPerSecond = { fast: 60, slow: 4 };
+
+export function init(
+  document,
+  window,
+  {
+    newSeed = randomSeed,
+    requestAnimationFrame = (callback) => window.requestAnimationFrame(callback),
+    cancelAnimationFrame = (id) => window.cancelAnimationFrame(id),
+    now = () => window.performance.now(),
+  } = {},
+) {
   const editor = document.getElementById('editor');
   const runButton = document.getElementById('run');
   const canvas = document.getElementById('canvas');
   const status = document.getElementById('status');
   const output = document.getElementById('output');
   const languageButtons = [...document.querySelectorAll('[data-lang]')];
+  const speedButtons = [...document.querySelectorAll('[data-speed]')];
   const openButton = document.getElementById('open');
   const saveButton = document.getElementById('save');
   const fileInput = document.getElementById('open-file');
@@ -111,8 +138,74 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     if (size.width !== bounds.width || size.height !== bounds.height) execute();
     return result;
   }
+
+  // The speed chosen last, else instant.
+  const storedSpeed = readItem(storage, speedKey);
+  let speed = speeds.includes(storedSpeed) ? storedSpeed : speeds[0];
+  // The turtle drawing the last run at slow or fast speed, if it is: the states shown so far
+  // (`shown`, from 0, the turtle at home on an empty canvas), how far it has got towards the
+  // next ones (`progress`, in states), the time of the last repaint and the one asked for.
+  // A resize reruns the program, and the drawing goes on with the states of the rerun.
+  let playing = null;
+  // What the canvas shows: the frame of the drawing going on, else the whole result.
+  function picture() {
+    const shown = current();
+    return playing ? shown.states.frame(playing.shown) : shown;
+  }
   function draw() {
-    render(canvas, current(), bounds, window.devicePixelRatio || 1);
+    render(canvas, picture(), bounds, window.devicePixelRatio || 1);
+  }
+  // Shows the result of the run just made: at once at instant speed, or when it has no
+  // states to replay; else from the start, a state at a time, on the repaints.
+  function play() {
+    stopPlaying();
+    if (speed !== 'instant' && result.states.length > 0) {
+      const animation = { shown: 0, progress: 0, last: null, request: null };
+      const tick = (time) => {
+        if (playing !== animation) return;
+        if (animation.last !== null) {
+          const gap = Math.max(time - animation.last, 0);
+          animation.progress += (gap * statesPerSecond[speed]) / 1000;
+        }
+        animation.last = time;
+        // Repaint times have float noise: a state due within a hair of now is due now.
+        const shown = Math.floor(animation.progress + 1e-6);
+        if (shown >= current().states.length) {
+          playing = null;
+          draw();
+          return;
+        }
+        animation.request = requestAnimationFrame(tick);
+        if (shown !== animation.shown) {
+          animation.shown = shown;
+          draw();
+        }
+      };
+      playing = animation;
+      animation.request = requestAnimationFrame(tick);
+    }
+    draw();
+  }
+  // Counts the time since the last repaint of the drawing going on at the speed it had, up
+  // to now, before the speed changes: each speed paces only its own time.
+  function settle() {
+    if (!playing || playing.last === null) return;
+    const time = now();
+    playing.progress += (Math.max(time - playing.last, 0) * statesPerSecond[speed]) / 1000;
+    playing.last = time;
+  }
+  // Stops the drawing going on, if it is, without drawing anything.
+  function stopPlaying() {
+    if (!playing) return;
+    cancelAnimationFrame(playing.request);
+    playing = null;
+  }
+  // Stops the drawing going on, if it is, and shows the whole drawing at once: an edit, an
+  // Open or a shared link changes the program it was drawing.
+  function finish() {
+    if (!playing) return;
+    stopPlaying();
+    draw();
   }
   execute();
 
@@ -179,6 +272,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   // one knows it came too late (see Open).
   let readCount = 0;
   editor.addEventListener('input', () => {
+    finish();
     readCount++;
     if (errorLine) showStatus(message, isError, null);
     saver.save(editor.value);
@@ -186,6 +280,9 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   window.addEventListener('pagehide', saver.flush);
   document.addEventListener('visibilitychange', () => {
     if (document.visibilityState === 'hidden') saver.flush();
+    // The first repaint after the page is shown again only sets the time the drawing goes
+    // on from.
+    if (document.visibilityState === 'visible' && playing) playing.last = null;
   });
 
   // Save downloads the program as a UTF-8 text file, named after the file last opened, else
@@ -302,6 +399,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     // Open saves the file's program at once, so the editor's program and the saved one would
     // both be lost: the child says whether to open the file over either. No keeps both.
     if (!mayReplace(program, 'openReplace', 'openReplaceStored', { name })) return;
+    finish();
     editor.value = program;
     opened = editor.value;
     fileName = baseName(name);
@@ -364,6 +462,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     // A shared program is in no file of the child's: it never becomes `opened`, so Open over
     // it asks.
     if (!same) {
+      finish();
       editor.value = shared.program;
       fileName = null;
     }
@@ -485,7 +584,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     source = editor.value;
     seed = newSeed();
     execute();
-    draw();
+    play();
     const { error } = result;
     if (error) {
       showStatus(
@@ -522,6 +621,22 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     showGallery();
     showStatus();
   }
+
+  // The speed switch: the pressed button is the speed. Instant stops the drawing going on
+  // and shows it whole; slow and fast go on with it at their own speed.
+  function showSpeed() {
+    for (const button of speedButtons) button.setAttribute('aria-pressed', String(button.getAttribute('data-speed') === speed));
+  }
+  for (const button of speedButtons) {
+    button.addEventListener('click', () => {
+      settle();
+      speed = button.getAttribute('data-speed');
+      writeItem(storage, speedKey, speed);
+      showSpeed();
+      if (speed === 'instant') finish();
+    });
+  }
+  showSpeed();
 
   for (const button of languageButtons) {
     button.addEventListener('click', () => {

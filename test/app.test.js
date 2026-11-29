@@ -76,6 +76,31 @@ function fakeTimers() {
   };
 }
 
+// Animation frames that run only when the test says so, as requestAnimationFrame and
+// cancelAnimationFrame: `tick(ms)` is the next repaint, `ms` after the last one, and calls
+// every callback asked for since with its time.
+function fakeFrames() {
+  let next = 1;
+  const pending = new Map();
+  return {
+    pending,
+    now: 1000,
+    request: (callback) => {
+      pending.set(next, callback);
+      return next++;
+    },
+    cancel: (id) => {
+      pending.delete(id);
+    },
+    tick(ms = 1000 / 60) {
+      this.now += ms;
+      const due = [...pending.values()];
+      pending.clear();
+      for (const callback of due) callback(this.now);
+    },
+  };
+}
+
 // The shipped index.html as a fake DOM: an element for every start tag with an id or a
 // UI-string or language marker, with its attributes, in markup order.
 // The page's address in a fake tab: `url` may have a fragment (a shared link).
@@ -361,7 +386,8 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     },
   };
 
-  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries, timers, links, blobs, canvases, clipboard, history };
+  const frames = fakeFrames();
+  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries, timers, frames, links, blobs, canvases, clipboard, history };
 }
 
 // The markup as the page shows it now: every wired element with its current attributes,
@@ -2968,4 +2994,483 @@ test('the gallery fits a narrow screen: bounded by the viewport, scrolling, as m
   assert.match(cssValue(rules, '.gallery-list', 'grid-template-columns') ?? '', /minmax\(\s*min\(\s*100%/);
   // A picture never widens its card.
   assert.equal(cssValue(rules, '.gallery-preview', 'max-width') ?? cssValue(rules, '.gallery-preview', 'width'), '100%');
+});
+
+// The page with its animation frames from page.frames.
+function initAnimated(page, options = {}) {
+  init(page.document, page.window, {
+    requestAnimationFrame: page.frames.request,
+    cancelAnimationFrame: page.frames.cancel,
+    now: () => page.frames.now,
+    ...options,
+  });
+}
+
+// The speed switch button for `speed`.
+function speedButton(page, speed) {
+  const button = page.wired.find((el) => el.attrs['data-speed'] === speed);
+  assert.ok(button, `there is a speed button for ${speed}`);
+  assert.equal(button.tag, 'button');
+  return button;
+}
+
+// What the canvas on screen shows now: the lines of its last picture, as [x1, y1, x2, y2],
+// and where the turtle is drawn (null if it is not).
+function shownPicture(calls) {
+  const picture = calls.slice(calls.findLastIndex(([name]) => name === 'clearRect'));
+  const turtleAt = picture.findIndex(([name]) => name === 'translate');
+  const lines = [];
+  let from = null;
+  for (const [name, ...args] of turtleAt < 0 ? picture : picture.slice(0, turtleAt)) {
+    if (name === 'moveTo') from = args;
+    if (name === 'lineTo') lines.push([from[0], from[1], args[0], args[1]].map((n) => Math.round(n * 1e6) / 1e6 + 0));
+  }
+  return { lines, turtle: turtleAt < 0 ? null : picture[turtleAt].slice(1).map((n) => Math.round(n * 1e6) / 1e6 + 0) };
+}
+
+// The heading the canvas on screen shows the turtle at now, in Logo degrees (0 north,
+// clockwise), from the arrow's tip, rounded; null if the turtle is not drawn.
+function shownHeading(calls) {
+  const picture = calls.slice(calls.findLastIndex(([name]) => name === 'clearRect'));
+  if (!picture.some(([name]) => name === 'translate')) return null;
+  const { origin, tip } = turtleArrow(picture);
+  const degrees = (Math.atan2(tip[0] - origin[0], tip[1] - origin[1]) * 180) / Math.PI;
+  return Math.round((degrees + 360) % 360) % 360;
+}
+
+// What the canvas shows after every repaint until the animation ends (at most `limit` ms),
+// each picture once (and the turtle's heading in it), and how long it took.
+function playToEnd(page, { ms = 1000 / 60, limit = 600000 } = {}) {
+  const pictures = [shownPicture(page.calls)];
+  const headings = [shownHeading(page.calls)];
+  const start = page.frames.now;
+  while (page.frames.pending.size > 0 && page.frames.now - start < limit) {
+    const before = page.calls.length;
+    page.frames.tick(ms);
+    if (page.calls.length > before) {
+      pictures.push(shownPicture(page.calls));
+      headings.push(shownHeading(page.calls));
+    }
+  }
+  assert.equal(page.frames.pending.size, 0, 'the animation ends');
+  return { pictures, headings, took: page.frames.now - start };
+}
+
+// The picture of `program` drawn at once, in a 300 x 200 canvas.
+function instantPicture(program) {
+  const page = fakePage({ editorText: program });
+  init(page.document, page.window);
+  page.run.dispatch('click');
+  return shownPicture(page.calls);
+}
+
+test('by default the turtle draws on the window\'s own repaints, and stops them', () => {
+  const page = fakePage();
+  // As in a browser, they work only called on the window ("Illegal invocation").
+  const onWindow = (name, use) =>
+    function (arg) {
+      if (this !== page.window) throw new TypeError(`Illegal invocation of ${name}`);
+      return use(arg);
+    };
+  page.window.requestAnimationFrame = onWindow('requestAnimationFrame', page.frames.request);
+  page.window.cancelAnimationFrame = onWindow('cancelAnimationFrame', page.frames.cancel);
+  init(page.document, page.window);
+  speedButton(page, 'fast').dispatch('click');
+  type(page, 'fd 10 rt 90 fd 20');
+  page.run.dispatch('click');
+  assert.equal(page.frames.pending.size, 1);
+  const { pictures } = playToEnd(page);
+  assert.equal(pictures.length, 4);
+  assert.deepEqual(pictures.at(-1), instantPicture('fd 10 rt 90 fd 20'));
+  // A new Run cancels the frame asked for, and so does an edit.
+  page.run.dispatch('click');
+  page.frames.tick();
+  const [first] = page.frames.pending.keys();
+  page.run.dispatch('click');
+  assert.equal(page.frames.pending.size, 1, 'one animation at a time');
+  assert.ok(!page.frames.pending.has(first), 'the old frame is cancelled');
+  type(page, 'fd 10 rt 90 fd 20 fd 1');
+  assert.equal(page.frames.pending.size, 0);
+  assert.deepEqual(shownPicture(page.calls), instantPicture('fd 10 rt 90 fd 20'));
+});
+
+test('the speed switch offers instant, fast and slow in the canvas header, instant first and on', () => {
+  const storage = fakeStorage();
+  const page = fakePage({ storage });
+  initAnimated(page);
+  const buttons = page.wired.filter((el) => 'data-speed' in el.attrs);
+  assert.deepEqual(buttons.map((el) => el.attrs['data-speed']), ['instant', 'fast', 'slow']);
+  const pane = page.html.match(/<section\b[^>]*\bcanvas-pane\b[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+  const header = pane.match(/<div class="pane-header">([\s\S]*?)<canvas\b/)?.[1] ?? '';
+  for (const speed of ['instant', 'fast', 'slow']) assert.ok(header.includes(`data-speed="${speed}"`), `${speed} is in the canvas header`);
+  assert.deepEqual(buttons.map((el) => el.attrs['aria-pressed']), ['true', 'false', 'false']);
+  assert.deepEqual(buttons.map((el) => el.textContent), [strings.hu.speedInstant, strings.hu.speedFast, strings.hu.speedSlow]);
+  switchButton(page, 'en').dispatch('click');
+  assert.deepEqual(buttons.map((el) => el.textContent), [strings.en.speedInstant, strings.en.speedFast, strings.en.speedSlow]);
+
+  speedButton(page, 'slow').dispatch('click');
+  assert.deepEqual(buttons.map((el) => el.attrs['aria-pressed']), ['false', 'false', 'true']);
+  // The choice is kept for the next visit.
+  const reloaded = fakePage({ storage });
+  initAnimated(reloaded);
+  assert.equal(speedButton(reloaded, 'slow').attrs['aria-pressed'], 'true');
+  assert.equal(speedButton(reloaded, 'instant').attrs['aria-pressed'], 'false');
+});
+
+test('at instant speed Run draws the whole drawing at once and asks for no frames', () => {
+  const page = fakePage();
+  initAnimated(page);
+  type(page, 'fd 10 rt 90 fd 20');
+  page.run.dispatch('click');
+  assert.equal(page.frames.pending.size, 0);
+  assert.deepEqual(shownPicture(page.calls), { lines: [[0, 0, 0, 10], [0, 10, 20, 10]], turtle: [20, 10] });
+});
+
+test('at slow and fast speed Run shows the turtle at home, then each state in turn, then the whole drawing', () => {
+  for (const speed of ['slow', 'fast']) {
+    const page = fakePage();
+    initAnimated(page);
+    speedButton(page, speed).dispatch('click');
+    type(page, 'fd 10 rt 90 fd 20');
+    page.run.dispatch('click');
+    assert.equal(page.status.textContent, 'Kész.');
+    const { pictures, headings } = playToEnd(page);
+    assert.deepEqual(
+      pictures,
+      [
+        { lines: [], turtle: [0, 0] },
+        { lines: [[0, 0, 0, 10]], turtle: [0, 10] },
+        // The turn: the turtle drawn again, turned.
+        { lines: [[0, 0, 0, 10]], turtle: [0, 10] },
+        { lines: [[0, 0, 0, 10], [0, 10, 20, 10]], turtle: [20, 10] },
+      ],
+      speed,
+    );
+    // Facing north until the turn, east from it on.
+    assert.deepEqual(headings, [0, 0, 90, 90], speed);
+    assert.deepEqual(pictures.at(-1), instantPicture('fd 10 rt 90 fd 20'));
+  }
+});
+
+test('fast takes less time than slow, and neither depends on how often the screen repaints', () => {
+  const program = 'repeat 10 [fd 10 rt 36]';
+  const took = {};
+  for (const speed of ['slow', 'fast']) {
+    for (const ms of [1000 / 60, 1000 / 144]) {
+      const page = fakePage();
+      initAnimated(page);
+      speedButton(page, speed).dispatch('click');
+      type(page, program);
+      page.run.dispatch('click');
+      const { pictures, took: time } = playToEnd(page, { ms });
+      assert.equal(pictures.length, 21, `${speed}: every state is shown`);
+      took[speed] = { ...took[speed], [ms]: time };
+    }
+    const [a, b] = Object.values(took[speed]);
+    assert.ok(Math.abs(a - b) < 50, `${speed} takes as long at 60 and 144 frames a second: ${a}, ${b}`);
+  }
+  assert.ok(took.fast[1000 / 60] < took.slow[1000 / 60], JSON.stringify(took));
+  // Slow lets a child follow each move: at most a few a second.
+  assert.ok(took.slow[1000 / 60] >= 20 * 100, JSON.stringify(took));
+});
+
+test('slow shows 4 states a second and fast 60, by the clock', () => {
+  // Each state of the program draws one line, so the lines shown count the states shown.
+  const shownAfter = (speed, times) => {
+    const page = fakePage();
+    initAnimated(page);
+    speedButton(page, speed).dispatch('click');
+    type(page, 'repeat 100 [fd 1]');
+    page.run.dispatch('click');
+    // The first repaint only sets the time the drawing starts from.
+    page.frames.tick();
+    const start = page.frames.now;
+    return times.map((ms) => {
+      while (page.frames.now - start < ms - 1e-9) page.frames.tick(Math.min(1000 / 60, ms - (page.frames.now - start)));
+      return shownPicture(page.calls).lines.length;
+    });
+  };
+  assert.deepEqual(shownAfter('slow', [200, 250, 999, 1000, 2000]), [0, 1, 3, 4, 8]);
+  assert.deepEqual(shownAfter('fast', [10, 1000 / 60, 250, 500, 1000]), [0, 1, 15, 30, 60]);
+});
+
+test('a long gap between two repaints of a visible page counts in full: 125 ms at fast is 7 states', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'fast').dispatch('click');
+  type(page, 'repeat 20 [fd 5]');
+  page.run.dispatch('click');
+  page.frames.tick();
+  assert.equal(shownPicture(page.calls).lines.length, 0);
+  page.frames.tick(125);
+  assert.equal(shownPicture(page.calls).lines.length, 7);
+});
+
+test('at fast speed on a 30 Hz screen a repaint shows several states, and every line drawn so far', () => {
+  const program = 'repeat 12 [fd 5]';
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'fast').dispatch('click');
+  type(page, program);
+  page.run.dispatch('click');
+  const { pictures, took } = playToEnd(page, { ms: 1000 / 30 });
+  for (let i = 1; i < pictures.length; i++) {
+    const [before, after] = [pictures[i - 1].lines, pictures[i].lines];
+    assert.deepEqual(after.slice(0, before.length), before, `picture ${i} keeps every line drawn so far`);
+  }
+  const added = pictures.slice(1).map(({ lines }, i) => lines.length - pictures[i].lines.length);
+  assert.ok(added.some((n) => n > 1), `several states in one repaint: ${added}`);
+  assert.deepEqual(pictures.at(-1), instantPicture(program));
+  // As long as at 60 Hz: 12 states at 60 a second.
+  assert.ok(took < 300, `took ${took} ms`);
+});
+
+test('time while the page is hidden does not count: the drawing goes on where it was', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'slow').dispatch('click');
+  type(page, 'repeat 10 [fd 10 rt 36]');
+  page.run.dispatch('click');
+  page.frames.tick();
+  page.frames.tick(600);
+  const before = shownPicture(page.calls);
+  assert.equal(before.lines.length, 1);
+  const visibility = (state) => {
+    page.document.visibilityState = state;
+    for (const listener of page.document.listeners.visibilitychange ?? []) listener({ type: 'visibilitychange' });
+  };
+  // A hidden tab gets no repaints for an hour, then it is shown again.
+  visibility('hidden');
+  page.frames.now += 3600 * 1000;
+  visibility('visible');
+  page.frames.tick();
+  assert.deepEqual(shownPicture(page.calls), before);
+  const { pictures } = playToEnd(page);
+  assert.ok(pictures.length > 15, `most states are still shown: ${pictures.length}`);
+});
+
+test('a program that changes nothing on the canvas is not animated', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'slow').dispatch('click');
+  type(page, 'print 3 pu setpc "red');
+  page.run.dispatch('click');
+  assert.equal(page.frames.pending.size, 0);
+  assert.equal(page.output.textContent, '3');
+  assert.deepEqual(shownPicture(page.calls), { lines: [], turtle: [0, 0] });
+});
+
+test('the page loads with the turtle at home and nothing drawing, whatever the speed', () => {
+  const storage = fakeStorage({ 'vibedLogo.speed': 'slow' });
+  const page = fakePage({ storage, editorText: 'fd 50' });
+  initAnimated(page);
+  assert.equal(page.frames.pending.size, 0);
+  assert.deepEqual(shownPicture(page.calls), { lines: [], turtle: [0, 0] });
+  // The first Run is drawn at the stored speed.
+  page.run.dispatch('click');
+  assert.equal(page.frames.pending.size, 1);
+});
+
+test('a runtime error is said at once, and the replay ends with what was drawn before it', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'fast').dispatch('click');
+  type(page, 'fd 10 rt 90 fd 20\nfd 1 / 0');
+  page.run.dispatch('click');
+  assert.equal(page.status.classList.contains('error'), true);
+  assert.equal(page.status.textContent, `2. sor: ${strings.hu.errorDivideByZero}`);
+  const { pictures } = playToEnd(page);
+  assert.equal(pictures.length, 4);
+  assert.deepEqual(pictures.at(-1), instantPicture('fd 10 rt 90 fd 20'));
+});
+
+test('clearscreen mid-program: the replay shows the lines it erases, then takes them away', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'fast').dispatch('click');
+  type(page, 'fd 10 cs rt 90 fd 20');
+  page.run.dispatch('click');
+  const { pictures } = playToEnd(page);
+  assert.deepEqual(
+    pictures.map(({ lines }) => lines),
+    [[], [[0, 0, 0, 10]], [], [], [[0, 0, 20, 0]]],
+  );
+});
+
+test('a new Run while the turtle is drawing starts the new program over, and the old one draws no more', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'slow').dispatch('click');
+  type(page, 'repeat 4 [fd 50 rt 90]');
+  page.run.dispatch('click');
+  for (let i = 0; i < 100; i++) page.frames.tick();
+  assert.ok(shownPicture(page.calls).lines.length > 0);
+  type(page, 'rt 90 fd 30');
+  page.run.dispatch('click');
+  assert.deepEqual(shownPicture(page.calls), { lines: [], turtle: [0, 0] });
+  assert.equal(page.frames.pending.size, 1, 'one animation at a time');
+  const { pictures } = playToEnd(page);
+  assert.equal(pictures.length, 3);
+  assert.deepEqual(pictures.at(-1), instantPicture('rt 90 fd 30'));
+  // Run again with the program unchanged: the same drawing starts over from the start.
+  type(page, 'repeat 4 [fd 50 rt 90]');
+  page.run.dispatch('click');
+  for (let i = 0; i < 100; i++) page.frames.tick();
+  assert.ok(shownPicture(page.calls).lines.length > 0);
+  const [old] = page.frames.pending.keys();
+  page.run.dispatch('click');
+  assert.deepEqual(shownPicture(page.calls), { lines: [], turtle: [0, 0] });
+  assert.equal(page.frames.pending.size, 1, 'one animation at a time');
+  assert.ok(!page.frames.pending.has(old), 'the old frame is cancelled');
+  const again = playToEnd(page).pictures;
+  assert.equal(again.length, 9, 'every state again, from the turtle at home');
+  assert.deepEqual(again.at(-1), instantPicture('repeat 4 [fd 50 rt 90]'));
+  // Ctrl+Enter, Try it and an example from the gallery are Runs too.
+  type(page, 'repeat 4 [fd 50 rt 90]');
+  page.run.dispatch('click');
+  page.frames.tick();
+  page.frames.tick(1000);
+  page.body.dispatch('keydown', ctrlEnter);
+  assert.deepEqual(shownPicture(page.calls), { lines: [], turtle: [0, 0] });
+  tryIt(page, 'forward');
+  assert.deepEqual(shownPicture(page.calls), { lines: [], turtle: [0, 0] });
+  assert.equal(page.frames.pending.size, 1);
+  assert.deepEqual(playToEnd(page).pictures.at(-1), instantPicture(page.editor.value));
+  pickExample(page, examples[0].id);
+  assert.deepEqual(shownPicture(page.calls), { lines: [], turtle: [0, 0] });
+  assert.equal(page.frames.pending.size, 1);
+  assert.deepEqual(playToEnd(page).pictures.at(-1), instantPicture(page.editor.value));
+});
+
+test('editing the program, opening a file or a shared link stops the drawing and shows it whole', async () => {
+  const program = 'repeat 4 [fd 50 rt 90]';
+  const whole = instantPicture(program);
+  // Starts the slow drawing of the program and lets it draw a little.
+  const started = (page) => {
+    speedButton(page, 'slow').dispatch('click');
+    type(page, program);
+    page.run.dispatch('click');
+    page.frames.tick();
+    page.frames.tick(1000);
+    assert.notDeepEqual(shownPicture(page.calls), whole);
+    assert.equal(page.frames.pending.size, 1);
+  };
+
+  const edited = fakePage();
+  initAnimated(edited);
+  started(edited);
+  type(edited, `${program} fd 10`);
+  assert.equal(edited.frames.pending.size, 0);
+  assert.deepEqual(shownPicture(edited.calls), whole);
+
+  const opened = fakePage();
+  initAnimated(opened);
+  started(opened);
+  opened.window.confirmAnswer = true;
+  await open(opened, new File(['fd 20'], 'ház.logo'));
+  assert.equal(opened.editor.value, 'fd 20');
+  assert.equal(opened.frames.pending.size, 0);
+  assert.deepEqual(shownPicture(opened.calls), whole);
+
+  const linked = fakePage();
+  initAnimated(linked);
+  started(linked);
+  linked.history.replaceState(null, '', shareLink(pageAddress, 'fd 20'));
+  linked.window.dispatch('hashchange');
+  assert.equal(linked.editor.value, 'fd 20');
+  assert.equal(linked.frames.pending.size, 0);
+  assert.deepEqual(shownPicture(linked.calls), whole);
+});
+
+test('switching to instant while the turtle is drawing shows the whole drawing; slow and fast go on', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'slow').dispatch('click');
+  type(page, 'repeat 10 [fd 10 rt 36]');
+  page.run.dispatch('click');
+  page.frames.tick();
+  page.frames.tick(1000);
+  // 4 states a second at slow: fd, rt, fd, rt.
+  assert.equal(shownPicture(page.calls).lines.length, 2);
+  // Fast from here on, without starting over. The 100 ms before the click are at slow
+  // (0.4 of a state), only the repaint after it at fast (1 state): 5.4 states, not 11.
+  page.frames.now += 100;
+  speedButton(page, 'fast').dispatch('click');
+  assert.equal(page.frames.pending.size, 1);
+  page.frames.tick();
+  assert.equal(shownPicture(page.calls).lines.length, 3, '5 states shown');
+  assert.equal(shownHeading(page.calls), 72, 'the 5th state is the fd after the 2nd turn');
+  // 100 ms more at fast (6 states: 11.4), then slow again: 250 ms at slow is one state more.
+  page.frames.now += 100;
+  speedButton(page, 'slow').dispatch('click');
+  page.frames.tick(250);
+  assert.equal(shownPicture(page.calls).lines.length, 6, '12 states shown');
+  assert.equal(shownHeading(page.calls), 216, 'the 12th state is the 6th turn');
+  speedButton(page, 'instant').dispatch('click');
+  assert.equal(page.frames.pending.size, 0);
+  assert.deepEqual(shownPicture(page.calls), instantPicture('repeat 10 [fd 10 rt 36]'));
+});
+
+test('switching between slow and fast while the turtle is drawing applies each rate to its own time', () => {
+  const page = fakePage();
+  initAnimated(page);
+  speedButton(page, 'slow').dispatch('click');
+  type(page, 'repeat 100 [fd 1]');
+  page.run.dispatch('click');
+  page.frames.tick();
+  page.frames.tick(1000);
+  assert.equal(shownPicture(page.calls).lines.length, 4);
+  // 100 ms at slow (0.4), then one 60 Hz repaint at fast (1): 5.4 states, not 11.
+  page.frames.now += 100;
+  speedButton(page, 'fast').dispatch('click');
+  page.frames.tick();
+  assert.equal(shownPicture(page.calls).lines.length, 5);
+  // Half a second at fast is 30 states more: 35.4.
+  for (let i = 0; i < 30; i++) page.frames.tick();
+  assert.equal(shownPicture(page.calls).lines.length, 35);
+  // 100 ms more at fast (6: 41.4), then slow: 250 ms at slow is 1 more, 42.4, not 36.
+  page.frames.now += 100;
+  speedButton(page, 'slow').dispatch('click');
+  page.frames.tick(250);
+  assert.equal(shownPicture(page.calls).lines.length, 42);
+  // Pressing the speed already on changes nothing.
+  page.frames.now += 100;
+  speedButton(page, 'slow').dispatch('click');
+  page.frames.tick(150);
+  assert.equal(shownPicture(page.calls).lines.length, 43);
+});
+
+test('a resize while the turtle is drawing goes on drawing the rerun, inside the new fence', () => {
+  const page = fakePage({ width: 300, height: 200 });
+  initAnimated(page);
+  speedButton(page, 'fast').dispatch('click');
+  type(page, 'fd 1000 rt 90 fd 1000');
+  page.run.dispatch('click');
+  page.frames.tick();
+  for (let i = 0; i < 100 && page.frames.pending.size > 0 && shownPicture(page.calls).lines.length === 0; i++) page.frames.tick();
+  assert.deepEqual(shownPicture(page.calls), { lines: [[0, 0, 0, 100]], turtle: [0, 100] });
+  page.canvas.size.width = 400;
+  page.canvas.size.height = 300;
+  for (const observer of page.observers) observer.callback([]);
+  assert.deepEqual(shownPicture(page.calls), { lines: [[0, 0, 0, 150]], turtle: [0, 150] });
+  assert.equal(page.frames.pending.size, 1, 'still drawing');
+  const { pictures } = playToEnd(page);
+  assert.deepEqual(pictures.at(-1).lines, [[0, 0, 0, 150], [0, 150, 200, 150]]);
+});
+
+test('PNG and SVG export the whole drawing of the last run while the turtle is still drawing it', async () => {
+  const page = fakePage({ width: 300, height: 200 });
+  initAnimated(page);
+  speedButton(page, 'slow').dispatch('click');
+  const program = 'fd 30 rt 90 fd 40 rt 90 fd 50';
+  type(page, program);
+  page.run.dispatch('click');
+  page.frames.tick();
+  page.frames.tick(300);
+  const svg = await download(page, 'export-svg').blob.text();
+  assert.equal(svg, toSVG(run(program, { bounds: { width: 300, height: 200 } })));
+  download(page, 'export-png');
+  const [picture] = page.canvases;
+  assert.equal(picture.calls.filter(([name]) => name === 'stroke').length, 3, 'every line is in the PNG');
+  assert.equal(page.frames.pending.size, 1, 'the turtle goes on drawing');
 });
