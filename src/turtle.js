@@ -7,16 +7,18 @@ export function createTurtle() {
   return { x: 0, y: 0, heading: 0, visible: true };
 }
 
-// The unit direction of a heading, as [x, y]. An exact cardinal heading (0, 90, 180 or
-// 270, give or take whole turns) is exactly along an axis; cos(90°) would otherwise be
-// 6.1e-17 instead of 0. Every other heading keeps both components, however small, so a
-// heading of 89.99999999999999° still points a tiny bit north. The floating-point noise is
-// trimmed from them (sin(30°) = 0.49999999999999994 becomes 0.5) without ever making one 0.
-// Only the unit direction is cleaned, never the coordinates, so tiny and huge moves keep
-// their exact size.
-// Both the cardinal check and sin/cos use the heading reduced to one turn, so equivalent
-// headings (2970.0000000000005 and 90.00000000000045) always give the same direction.
-// (`%` is exact on floats; adding 360 is not: 89.99999999999999 + 360 rounds to 450.)
+// Floating-point tolerance. Turns are plain arithmetic, so a heading or a position can be
+// a rounding error off the value the program means (rt 0.2 rt 89.8, four times, is 5.7e-14,
+// not 0). Rather than compute exactly, directions and the fence round that noise away:
+// - a heading within CARDINAL_EPSILON degrees of 0, 90, 180 or 270 is exactly that cardinal,
+//   so it moves exactly along the axis (and slides along an edge it is parallel to);
+// - in the fence, a direction component below EPSILON counts as 0 (the move is along that
+//   edge), and a turtle within EPSILON steps of an edge is on it, so a move from there that
+//   points outwards is a zero-length move.
+const CARDINAL_EPSILON = 1e-9;
+const EPSILON = 1e-12;
+
+// The unit direction of a heading in [0, 360), as [x, y].
 const CARDINAL = [
   [0, 1],
   [1, 0],
@@ -24,10 +26,10 @@ const CARDINAL = [
   [-1, 0],
 ];
 function direction(heading) {
-  const turn = heading % 360;
-  if (turn % 90 === 0) return CARDINAL[(turn / 90 + 4) % 4];
-  const radians = (turn * Math.PI) / 180;
-  return [Math.sin(radians), Math.cos(radians)].map((u) => Number(u.toPrecision(15)));
+  const quarter = Math.round(heading / 90);
+  if (Math.abs(heading - quarter * 90) < CARDINAL_EPSILON) return CARDINAL[quarter % 4];
+  const radians = (heading * Math.PI) / 180;
+  return [Math.sin(radians), Math.cos(radians)];
 }
 
 // How far the turtle may go from (x, y) along the unit direction (ux, uy) before it hits
@@ -40,14 +42,20 @@ function distanceToFence(x, y, ux, uy, { width, height }) {
     [x, ux, width / 2, 'x'],
     [y, uy, height / 2, 'y'],
   ]) {
-    if (u === 0) continue;
-    const room = Math.max(0, ((u > 0 ? half : -half) - pos) / u);
+    if (Math.abs(u) < EPSILON) continue;
+    const gap = (u > 0 ? half : -half) - pos;
+    const room = Math.abs(gap) < EPSILON ? 0 : Math.max(0, gap / u);
     if (room < limit) {
       limit = room;
       edge = axis;
     }
   }
   return { limit, edge };
+}
+
+// The error names the input as it was written, so back and left check before negating it.
+function checkFinite(value) {
+  if (!Number.isFinite(value)) throw new LogoError('numberTooBig', { value });
 }
 
 // Moves the turtle `distance` steps along its heading and records the segment it draws.
@@ -58,8 +66,14 @@ function distanceToFence(x, y, ux, uy, { width, height }) {
 // in: a move that would cross the edge stops on the edge, drawing up to it, without an
 // error. A move from the edge outwards draws a zero-length segment there. Without bounds
 // the turtle can go anywhere.
-export function forward({ turtle, segments, bounds }, distance) {
-  if (!Number.isFinite(distance)) throw new LogoError('numberTooBig', { value: distance });
+export function forward(ctx, distance) {
+  checkFinite(distance);
+  move(ctx, distance, distance);
+}
+
+// The move itself. `input` is the distance as the user wrote it, for the error message:
+// back moves by -input.
+function move({ turtle, segments, bounds }, distance, input) {
   // Moving backwards is moving forwards in the opposite direction.
   const sign = distance < 0 ? -1 : 1;
   const [ux, uy] = direction(turtle.heading).map((u) => sign * u);
@@ -82,9 +96,47 @@ export function forward({ turtle, segments, bounds }, distance) {
     y2 = Math.min(Math.max(y2, -bounds.height / 2), bounds.height / 2);
   }
   if (!Number.isFinite(x2) || !Number.isFinite(y2)) {
-    throw new LogoError('numberTooBig', { value: distance });
+    throw new LogoError('numberTooBig', { value: input });
   }
   segments.push({ x1, y1, x2, y2 });
   turtle.x = x2;
   turtle.y = y2;
+}
+
+// Turns the turtle clockwise by `degrees` (counter-clockwise if negative). The heading is
+// kept in [0, 360), with plain arithmetic: whole turns are taken off the angle first (`%` is
+// exact), and the float noise this leaves is absorbed by direction() and the fence. An angle
+// that is not a finite number is a numberTooBig LogoError.
+export function turn({ turtle }, degrees) {
+  checkFinite(degrees);
+  const next = (((turtle.heading + (degrees % 360)) % 360) + 360) % 360;
+  // A -0, or a sum that rounds up to 360, is north: 0.
+  turtle.heading = next === 360 || next === 0 ? 0 : next;
+}
+
+// Moves the turtle backwards, without turning it: a forward move of -distance.
+export function back(ctx, distance) {
+  checkFinite(distance);
+  move(ctx, -distance, distance);
+}
+
+// Turns the turtle counter-clockwise: a turn by -degrees.
+export function left(ctx, degrees) {
+  checkFinite(degrees);
+  turn(ctx, -degrees);
+}
+
+// Sends the turtle home: straight back to (0, 0), drawing a line there, facing north (as
+// UCBLogo's HOME, which is SETPOS [0 0] SETHEADING 0). Home is inside any fence, so the
+// line never crosses it.
+export function home({ turtle, segments }) {
+  segments.push({ x1: turtle.x, y1: turtle.y, x2: 0, y2: 0 });
+  Object.assign(turtle, { x: 0, y: 0, heading: 0 });
+}
+
+// Erases the drawing and sends the turtle home without drawing (UCBLogo's CLEARSCREEN,
+// HOME and CLEAN together). Whether the turtle is shown does not change.
+export function clearScreen({ turtle, segments }) {
+  segments.length = 0;
+  Object.assign(turtle, { x: 0, y: 0, heading: 0 });
 }

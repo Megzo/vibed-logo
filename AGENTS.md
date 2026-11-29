@@ -77,11 +77,19 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   same size goes to `render()`. The turtle's centre may go
   right up to the edge (half of its drawing sticks out). A move that would cross the edge
   stops on it along its heading, drawing up to it, with no error, and the program goes on;
-  a move from the edge outwards records a zero-length segment there. Every movement
-  primitive goes through `forward()` in `src/turtle.js`, which applies the fence.
-- Fence tests go through `run()`. Only headings no command can set yet are tested on
-  `forward()` directly, in `test/turtle.test.js`; once turning commands exist (issue #3),
-  these cases move to `run()` tests and `test/turtle.test.js` goes away.
+  a move from the edge outwards records a zero-length segment there. Every move along the
+  heading (`fd`, `bk`) goes through `move()` in `src/turtle.js`, which applies the fence;
+  `home` draws straight to the origin, which is always inside the fence.
+- Fence tests go through `run()`, like every other test of turtle behaviour.
+- Headings are kept in [0, 360) by `turn()` in `src/turtle.js`, with plain float arithmetic;
+  every turning primitive goes through it. `clearscreen` empties `segments` in place and
+  does not change `visible`.
+- Float noise is tolerated, not computed away: a heading within 1e-9° of 0/90/180/270 moves
+  exactly along that axis, and in the fence a direction component below 1e-12 counts as 0
+  and a turtle within 1e-12 steps of an edge is on it (so a move along an edge slides, and
+  one pointing outwards from it is zero-length). Test with tolerances, not exact roundings.
+- An `exampleShows` check gets `(result, { before, through, after })`: the example split
+  around the first use of the command, to check the state right before or after it.
 
 ## Language reference
 

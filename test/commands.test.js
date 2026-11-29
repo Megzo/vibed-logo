@@ -32,10 +32,22 @@ test('folding drops case and accents', () => {
 });
 
 test('the registered primitives are exactly the ones built so far, with their aliases', () => {
-  // Issue #1 has only forward. Later issues extend this list with the commands they add.
+  // Issues #1 and #3 so far. Later issues extend this list with the commands they add.
   assert.deepEqual(
     commands.map(({ id, names }) => ({ id, names })),
-    [{ id: 'forward', names: { en: ['forward', 'fd'], hu: ['előre', 'e'] } }],
+    [
+      { id: 'forward', names: { en: ['forward', 'fd'], hu: ['előre', 'e'] } },
+      { id: 'back', names: { en: ['back', 'bk'], hu: ['hátra', 'h'] } },
+      { id: 'right', names: { en: ['right', 'rt'], hu: ['jobbra', 'j'] } },
+      { id: 'left', names: { en: ['left', 'lt'], hu: ['balra', 'b'] } },
+      { id: 'home', names: { en: ['home'], hu: ['haza'] } },
+      {
+        id: 'clearscreen',
+        names: { en: ['clearscreen', 'cs'], hu: ['törölképernyő', 'tk'] },
+      },
+      { id: 'hideturtle', names: { en: ['hideturtle', 'ht'], hu: ['elrejt'] } },
+      { id: 'showturtle', names: { en: ['showturtle', 'st'], hu: ['megmutat'] } },
+    ],
   );
 });
 
@@ -65,10 +77,32 @@ test('every command example runs without errors, in both languages', () => {
 });
 
 // What each command's example must visibly do when run, so an example cannot be a program
-// that runs but shows nothing about the command. Every command needs an entry here.
+// that runs but shows nothing about the command. Every command needs an entry here. A check
+// gets the run result and the example split around the first use of the command: `before`
+// it, `through` it (the name included, for commands without inputs) and `after` it.
 const exampleShows = {
   forward: ({ segments }) =>
     segments.some(({ x1, y1, x2, y2 }) => x1 !== x2 || y1 !== y2) || 'it draws no line',
+  back: ({ segments }) => segments.some(({ y1, y2 }) => y2 < y1) || 'it draws no line downwards',
+  right: ({ segments }) =>
+    segments.some(({ x1, x2 }) => x2 > x1) || 'it draws no line to the right',
+  left: ({ segments }) => segments.some(({ x1, x2 }) => x2 < x1) || 'it draws no line to the left',
+  home: ({ segments, turtle }) =>
+    (segments.some(({ x1, y1, x2, y2 }) => (x1 !== 0 || y1 !== 0) && x2 === 0 && y2 === 0) &&
+      turtle.x === 0 &&
+      turtle.y === 0 &&
+      turtle.heading === 0) ||
+    'it draws no line back to the origin',
+  // Something is drawn right before cs, and cs clears it: what is left is exactly what the
+  // rest of the example draws from a clean start.
+  clearscreen: ({ segments }, { before, after }) =>
+    (run(before).segments.some(({ x1, y1, x2, y2 }) => x1 !== x2 || y1 !== y2) &&
+      JSON.stringify(segments) === JSON.stringify(run(after).segments)) ||
+    'nothing is drawn right before it, or the drawing is not erased by it',
+  hideturtle: ({ turtle }) => !turtle.visible || 'the turtle is still shown',
+  showturtle: (result, { before, through }) =>
+    (!run(before).turtle.visible && run(through).turtle.visible) ||
+    'the turtle is not hidden right before it and shown right after it',
 };
 
 test('every command example uses the command and does what it shows, in both languages', () => {
@@ -80,13 +114,20 @@ test('every command example uses the command and does what it shows, in both lan
       const label = `${command.id} (${lang}): ${JSON.stringify(example)}`;
       assert.ok(example.trim() !== '', `${label} is empty`);
       const own = new Set(command.names[lang].map(foldName));
-      assert.ok(
-        tokenize(example).some((token) => token.type === 'word' && own.has(foldName(token.value))),
-        `${label} uses ${command.id} by one of its ${lang} names`,
+      const tokens = tokenize(example);
+      const at = tokens.findIndex(
+        (token) => token.type === 'word' && own.has(foldName(token.value)),
       );
+      assert.ok(at >= 0, `${label} uses ${command.id} by one of its ${lang} names`);
+      const source = (part) => part.map((token) => token.value).join(' ');
+      const parts = {
+        before: source(tokens.slice(0, at)),
+        through: source(tokens.slice(0, at + 1)),
+        after: source(tokens.slice(at + 1)),
+      };
       const result = run(example);
       assert.equal(result.error, null, label);
-      const shown = check(result);
+      const shown = check(result, parts);
       assert.equal(shown, true, `${label}: ${shown}`);
     }
   }

@@ -38,6 +38,12 @@ const programPairs = [
   ['forward 50', 'előre 50'],
   ['fd 30\nfd -10', 'e 30\ne -10'],
   ['FORWARD 20 fd 5', 'ELŐRE 20 e 5'],
+  ['back 20 bk 10', 'hátra 20 h 10'],
+  ['right 90 fd 20 rt 45 fd 10', 'jobbra 90 e 20 j 45 e 10'],
+  ['left 90 fd 20 lt -45 fd 10', 'balra 90 e 20 b -45 e 10'],
+  ['rt 90 fd 30 home', 'j 90 e 30 haza'],
+  ['fd 40 clearscreen rt 90 fd 10 cs bk 5', 'e 40 törölképernyő j 90 e 10 tk h 5'],
+  ['hideturtle fd 10 ht showturtle st', 'elrejt e 10 elrejt megmutat megmutat'],
 ];
 
 test('the program pairs use every name of every command', () => {
