@@ -80,15 +80,50 @@ test('reads negative and fractional numbers', () => {
   );
 });
 
-test('a minus sign that does not start a number is an unexpected character', () => {
-  assert.throws(
-    () => tokenize('fd 10-5'),
-    (err) => err instanceof LogoError && err.code === 'unexpectedChar' && err.col === 6,
+test('a minus sign that does not start a number is an operator, marked unary as in UCBLogo', () => {
+  const shape = (source) => tokenize(source).map(({ type, value, col, unary }) => ({ type, value, col, ...(unary && { unary }) }));
+  // Not at the start of a token: a difference.
+  assert.deepEqual(shape('fd 10-5'), [
+    { type: 'word', value: 'fd', col: 1 },
+    { type: 'number', value: 10, col: 4 },
+    { type: 'operator', value: '-', col: 6 },
+    { type: 'number', value: 5, col: 7 },
+  ]);
+  // Spaces on both sides: left to the parser.
+  assert.deepEqual(shape('fd - 5'), [
+    { type: 'word', value: 'fd', col: 1 },
+    { type: 'operator', value: '-', col: 4 },
+    { type: 'number', value: 5, col: 6 },
+  ]);
+  // A space before it and none after: unary, never a difference.
+  assert.deepEqual(shape('3 -:x (-2)'), [
+    { type: 'number', value: 3, col: 1 },
+    { type: 'operator', value: '-', col: 3, unary: true },
+    { type: 'variable', value: 'x', col: 4 },
+    { type: '(', value: '(', col: 7 },
+    { type: 'number', value: -2, col: 8 },
+    { type: ')', value: ')', col: 10 },
+  ]);
+});
+
+test('makes operator, parenthesis and variable tokens', () => {
+  assert.deepEqual(
+    tokenize('fd :side*2+(1/:Szám)').map(({ type, value, col }) => ({ type, value, col })),
+    [
+      { type: 'word', value: 'fd', col: 1 },
+      { type: 'variable', value: 'side', col: 4 },
+      { type: 'operator', value: '*', col: 9 },
+      { type: 'number', value: 2, col: 10 },
+      { type: 'operator', value: '+', col: 11 },
+      { type: '(', value: '(', col: 12 },
+      { type: 'number', value: 1, col: 13 },
+      { type: 'operator', value: '/', col: 14 },
+      { type: 'variable', value: 'Szám', col: 15 },
+      { type: ')', value: ')', col: 20 },
+    ],
   );
-  assert.throws(
-    () => tokenize('fd - 5'),
-    (err) => err instanceof LogoError && err.code === 'unexpectedChar' && err.col === 4,
-  );
+  // A colon with no name after it is not a variable.
+  assert.throws(() => tokenize('fd : x'), { code: 'unexpectedChar', params: { char: ':' }, line: 1, col: 4 });
 });
 
 test('a word that starts with digits is one word, not a number and a word', () => {

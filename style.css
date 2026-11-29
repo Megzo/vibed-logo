@@ -151,9 +151,12 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
+/* The editor always keeps room for four lines of code; the output panel under it gives way
+   first. */
 #editor {
   flex: 1;
   width: 100%;
+  min-height: calc(4 * 1.6em + 28px);
   padding: 14px;
   border: none;
   resize: none;
@@ -164,6 +167,35 @@ body {
   color: var(--ink);
   background: transparent;
   tab-size: 2;
+}
+
+/* The output panel under the editor: the lines the program printed. It is at most a third
+   of the pane and scrolls instead of squeezing the editor; in a short pane it shrinks, down
+   to about two lines, before the editor does. */
+.output-title {
+  padding: 8px 14px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--muted);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+}
+
+.output {
+  flex: 0 1 auto;
+  margin: 0;
+  padding: 8px 14px;
+  min-height: 3.5em;
+  max-height: 35%;
+  overflow-y: auto;
+  font-family: ui-monospace, 'Cascadia Code', 'Fira Code', Menlo, Consolas, monospace;
+  font-size: 1rem;
+  line-height: 1.5;
+  color: var(--ink);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 #canvas {
@@ -203,7 +235,9 @@ body {
 @media (max-width: 720px) {
   /* Stacked panes need more height than a short phone screen has: let the page grow and
      scroll instead of squeezing the workspace under the status line. The rows have fixed
-     sizes, so the canvas size never depends on its own pixel buffer. */
+     sizes, so the canvas size never depends on its own pixel buffer. The editor row holds
+     the editor pane at its smallest: its title, four lines of code, the output title and
+     two lines of output. */
   html,
   body {
     height: auto;
@@ -217,6 +251,6 @@ body {
   .workspace {
     flex: 1 0 auto;
     grid-template-columns: 1fr;
-    grid-template-rows: max(160px, 30vh) max(300px, 50vh);
+    grid-template-rows: max(280px, 40vh) max(300px, 50vh);
   }
 }

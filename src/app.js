@@ -1,5 +1,5 @@
-// UI wiring: runs the editor's program and shows the result on the canvas and in the
-// status line, and fills in the UI strings in the chosen language. `init(document, window)`
+// UI wiring: runs the editor's program and shows the result on the canvas, in the output
+// panel and in the status line, and fills in the UI strings in the chosen language. `init(document, window)`
 // is called by index.html; the smoke test calls it with a fake DOM.
 
 import { commands } from './commands.js';
@@ -15,6 +15,7 @@ export function init(document, window) {
   const runButton = document.getElementById('run');
   const canvas = document.getElementById('canvas');
   const status = document.getElementById('status');
+  const output = document.getElementById('output');
   const languageButtons = [...document.querySelectorAll('[data-lang]')];
 
   // The UI language is the stored choice, else Hungarian. localStorage may be missing or
@@ -44,9 +45,11 @@ export function init(document, window) {
   let source = '';
   let bounds;
   let result;
+  // The output panel shows the lines the last run printed, one per line.
   function execute() {
     bounds = cssSize();
     result = run(source, { bounds });
+    output.textContent = result.output.join('\n');
   }
   function draw() {
     const size = cssSize();

@@ -168,8 +168,15 @@ test('a quoted word runs up to a space, bracket, parenthesis or comment, as in U
       { type: 'quoted', value: 'c', line: 2, col: 11 },
     ],
   );
-  // A parenthesis ends the word too (it is not a token of its own yet).
-  assert.throws(() => tokenize('"b(c'), { code: 'unexpectedChar', params: { char: '(' }, line: 1, col: 3 });
+  // A parenthesis ends the word too, and is a token of its own.
+  assert.deepEqual(
+    tokenize('"b(c').map(({ type, value, col }) => ({ type, value, col })),
+    [
+      { type: 'quoted', value: 'b', col: 1 },
+      { type: '(', value: '(', col: 3 },
+      { type: 'word', value: 'c', col: 4 },
+    ],
+  );
   const { error } = run('setpc "light-blue');
   assert.equal(error?.code, 'unknownColor');
   assert.equal(error.params.color, 'light-blue');

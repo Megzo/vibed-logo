@@ -32,7 +32,7 @@ test('folding drops case and accents', () => {
 });
 
 test('the registered primitives are exactly the ones built so far, with their aliases', () => {
-  // Issues #1, #3, #4 and #5 so far. Later issues extend this list with the commands they add.
+  // Issues #1, #3, #4, #5 and #6 so far. Later issues extend this list with the commands they add.
   assert.deepEqual(
     commands.map(({ id, names }) => ({ id, names })),
     [
@@ -53,6 +53,8 @@ test('the registered primitives are exactly the ones built so far, with their al
       { id: 'pendown', names: { en: ['pendown', 'pd'], hu: ['tollatle', 'tl'] } },
       { id: 'setpensize', names: { en: ['setpensize'], hu: ['tollvastagság', 'tv'] } },
       { id: 'setpencolor', names: { en: ['setpencolor', 'setpc'], hu: ['tollszín', 'tsz'] } },
+      { id: 'make', names: { en: ['make'], hu: ['legyen'] } },
+      { id: 'print', names: { en: ['print', 'pr'], hu: ['kiír', 'ki'] } },
     ],
   );
 });
@@ -142,6 +144,18 @@ const exampleShows = {
     const plain = run('fd 1').segments[0].color;
     return (segments.some((s) => s.color === plain) && segments.some((s) => s.color !== plain)) ||
       'it does not draw a line in the default colour and then one in another colour';
+  },
+  // It gives a variable a number, and the example draws a line exactly that long with it.
+  make: ({ segments }, { after }) => {
+    const value = Number(after.trim().split(/\s+/)[1]);
+    return (value > 0 &&
+      segments.some(({ x1, y1, x2, y2 }) => Math.abs(Math.hypot(x2 - x1, y2 - y1) - value) < 1e-9)) ||
+      'it draws no line as long as the value it gives the variable';
+  },
+  // It prints the value of what follows it, a sum where * binds tighter than +.
+  print: ({ output }, { after }) => {
+    const expected = run(`make "x ${after} fd :x`).turtle.y;
+    return (output.length === 1 && output[0] === String(expected)) || 'it does not print its value';
   },
 };
 

@@ -16,8 +16,15 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
                     commands.js      turtle.js              render.js ─► <canvas>
 ```
 
-- `src/lexer.js`: `tokenize(source)` makes `number`, `word`, `quoted`, `[` and `]` tokens,
-  each with `line` and `col` (1-based). `"red` is a `quoted` token with the value `red`;
+- `src/lexer.js`: `tokenize(source)` makes `number`, `word`, `quoted`, `variable` (`:side`,
+  value `side`), `operator` (`+ - * /`), `[`, `]`, `(` and `)` tokens, each with `line` and
+  `col` (1-based). As in UCBLogo, a variable name runs up to what ends a quoted word (below)
+  or an infix operator character `+ - * / = < >`, so quotes, colons and other punctuation
+  are part of it (`:my:side`, `:a"b`) while `:x+1` and `(:x)` still split. A minus sign
+  follows UCBLogo: at a token start (the start, after white space, `[` or `(`; not after
+  `)` or `]`) before a number it is part of the number (`-10`); at a token start before
+  anything but white space it is marked `unary` and never a difference, so `3 -1` is two
+  values while `3 - 1`, `3-1` and `(2 + 3)-4` are differences. `"red` is a `quoted` token with the value `red`;
   as in UCBLogo it runs up to a space, `[`, `]`, `(`, `)` or `;`, so `"light-blue` is one word.
   A `"` starts one only where a token can start; inside a word it is part of the word
   (`setpc"red` is one word). `;` starts a comment to the end of the line; LF, CRLF and CR
@@ -29,16 +36,37 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   `list`-typed input is an instruction list: its items are also parsed into `body`, so a
   mistake inside it is a syntax error too. An instruction must be a command that outputs
   nothing: a number, a list or a reporter call (`repcount`) there is a `noCommand` syntax
-  error, at the top level and in an instruction list alike. Lists nest at most `maxDepth`
+  error, at the top level and in an instruction list alike. A command in parentheses is an
+  instruction (`(print 14)`), and parentheses around an instruction list keep it one
+  (`repeat 2 ([fd 10])`): a `list` input only accepts a list with a parsed `body`. Lists nest at most `maxDepth`
   (100) deep; the `[` one deeper is a `tooDeep` syntax error, so parsing and running never
   overflow the stack. Parsing is linear in the program size: a list's tokens are read once,
   and an instruction list's `body` is parsed from its `items`, reusing the nested list nodes.
-- `src/interpreter.js`: `run(source, { bounds, maxSteps })` returns
-  `{ turtle, segments, error }`, never throws for user mistakes. Input types (`number`,
-  `word`, `list`) are checked here, at run time. A quoted word's value is a string without
+  Expressions: `* /` bind tighter than `+ -`, both tighter than a reporter's inputs, and a
+  chain of one precedence is one flat `infix` node (`first`, `rest`), evaluated in a loop;
+  minus signs where a value is expected are one `negate` node with a `count`; parentheses
+  share the `maxDepth` counter with lists (`tooDeep` with `bracket: '('`). So no
+  expression, however long, overflows the stack. Empty parentheses are `emptyParentheses`,
+  a second value before the `)` (`(2 3)`) is `tooMuchInParentheses`, and a `(` with no `)`
+  after it in its sequence is `unmatchedBracket`.
+- `src/interpreter.js`: `run(source, { bounds, maxSteps, maxOutput })` returns
+  `{ turtle, segments, output, error }` (`output`: the printed lines, as strings), never
+  throws for user mistakes. Input types (`number`, `word`, `numberOrWord`, `list`) are
+  checked here, at run time. Variables live in `ctx.variables`, keyed by `foldName()` of
+  the name, like command names; reading an unset one is `unsetVariable`. Arithmetic is on
+  numbers only (`wrongInputType` with the operator as `name`), `/` by 0 is `divideByZero`
+  and a result or operand that is not finite (a huge literal is `Infinity`) is
+  `numberTooBig`, as is a `make` of one; `print` formats `toPrecision(15)` text directly,
+  never through `Number()` again. Only list values built from the
+  source have a parsed body, so `make` and `print` take a `numberOrWord`, not a list. A quoted word's value is a string without
   its quote (in a list it keeps it, as in UCBLogo); messages show a word value as `"red`. `bounds` is `{ width, height }` of the fence (see
   Rules); without it the turtle is not fenced. `maxSteps` (default 1,000,000) is the step
-  budget: every primitive call is one step, and the call over it is a `tooLong` error.
+  budget: every primitive call, arithmetic operation (each operator of an `infix` chain)
+  and `negate` node is one step, charged through `step()`, and the step over it is a
+  `tooLong` error at that call, operator or first minus sign.
+  `maxOutput` (default 1,000,000) is the output budget in characters, each printed line
+  counting one more for its line break; everything printed goes through `ctx.print(line)`,
+  and the print over it is a `tooMuchOutput` error that keeps the lines before it.
   A command runs an instruction list it got as input with `ctx.runList(list)`. Each list
   in the source is built once per run and its value shared, so no command may change a list.
 - `src/commands.js`: the command table, `foldName()` and `lookup()`.

@@ -4,13 +4,14 @@
 // Each entry:
 //   id       stable identifier (the main English name)
 //   names    { en: [...], hu: [...] }, the first name of each list is the main one
-//   inputs   [{ name: { en, hu }, type }], type is 'number', 'word' (a quoted word, "red)
-//            or 'list'; a literal list given to a 'list' input is an instruction list
-//            (see parser.js)
+//   inputs   [{ name: { en, hu }, type }], type is 'number', 'word' (a quoted word, "red),
+//            'numberOrWord' (either) or 'list'; a literal list given to a 'list' input is
+//            an instruction list (see parser.js)
 //   outputs  true if the command reports a value (can be used as an input)
 //   doc      { en, hu }, one line each
 //   example  { en, hu }, a short program in each language that runs without errors
-//   run      (ctx, args) => value, ctx is { turtle, segments, bounds, repcounts, runList }
+//   run      (ctx, args) => value, ctx is { turtle, segments, output, variables, bounds,
+//            repcounts, runList }
 
 import { colors } from './colors.js';
 import { LogoError } from './errors.js';
@@ -218,7 +219,54 @@ export const commands = [
       turtle.penColor = color.css;
     },
   },
+  {
+    id: 'make',
+    names: { en: ['make'], hu: ['legyen'] },
+    inputs: [
+      { name: { en: 'name', hu: 'név' }, type: 'word' },
+      { name: { en: 'value', hu: 'érték' }, type: 'numberOrWord' },
+    ],
+    outputs: false,
+    doc: {
+      en: 'Gives a variable a value. Then :name stands for that value. For example: make "side 50',
+      hu: 'Értéket ad egy változónak. Ezután a :név ezt az értéket jelenti. Például: legyen "oldal 50',
+    },
+    example: {
+      en: 'make "side 80 repeat 4 [fd :side rt 90]',
+      hu: 'legyen "oldal 80 ismételd 4 [előre :oldal jobbra 90]',
+    },
+    // Variable names match like command names: :SZÁM, :szam and :szám are one variable.
+    // A number too big to be one (a huge literal is Infinity) is not stored.
+    run: ({ variables }, [name, value]) => {
+      if (typeof value === 'number' && !Number.isFinite(value)) throw new LogoError('numberTooBig');
+      variables.set(foldName(name), value);
+    },
+  },
+  {
+    id: 'print',
+    names: { en: ['print', 'pr'], hu: ['kiír', 'ki'] },
+    inputs: [{ name: { en: 'value', hu: 'érték' }, type: 'numberOrWord' }],
+    outputs: false,
+    doc: {
+      en: 'Writes a number or a word on a new line of the output, under the program.',
+      hu: 'Kiír egy számot vagy egy szót a kimenet egy új sorába, a program alá.',
+    },
+    example: { en: 'print 2 + 3 * 4', hu: 'kiír 2 + 3 * 4' },
+    run: (ctx, [value]) => ctx.print(printed(value)),
+  },
 ];
+
+// How a number or word is printed: a word as it is, without its quote, and a number as
+// UCBLogo prints it, to 15 significant digits without trailing zeros, so 0.1 + 0.2 prints
+// 0.3 and 1e21 prints 1e+21. Only the printed text is rounded, the value is not, and the
+// text is never turned back into a number: the biggest number would round up to Infinity.
+function printed(value) {
+  if (typeof value === 'string') return value;
+  if (!Number.isFinite(value)) throw new LogoError('numberTooBig');
+  const [digits, exponent = ''] = value.toPrecision(15).split('e');
+  const trimmed = digits.includes('.') ? digits.replace(/\.?0+$/, '') : digits;
+  return exponent ? `${trimmed}e${exponent}` : trimmed;
+}
 
 // Names match case- and accent-insensitively: ELŐRE, elöre and elore are all előre.
 export function foldName(name) {

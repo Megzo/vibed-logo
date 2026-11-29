@@ -62,6 +62,8 @@ const programPairs = [
   ['repeat 5 [fd 5 penup fd 10 pendown fd 10] pu fd 5 pd fd 5', 'ism 5 [e 5 tollatfel e 10 tollatle e 10] tf e 5 tl e 5'],
   ['setpensize 5 fd 10 setpensize 0.5 fd 10', 'tollvastagság 5 e 10 tv 0.5 e 10'],
   ['setpencolor "red fd 10 setpc "BLUE fd 10', 'tollszín "piros e 10 tsz "KÉK e 10'],
+  ['make "side 20 repeat 3 [fd :SIDE * 2 rt 120] make "side :side - 5 fd :side', 'legyen "side 20 ism 3 [e :SIDE * 2 j 120] legyen "side :side - 5 e :side'],
+  ['print 2 + 3 * 4 fd 10 pr "hello pr -(1 + 2) / 3', 'kiír 2 + 3 * 4 e 10 ki "hello ki -(1 + 2) / 3'],
 ];
 
 test('the program pairs use every name of every command', () => {

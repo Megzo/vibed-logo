@@ -325,6 +325,49 @@ test('an error is shown in the status line with its line number, and cleared by 
   assert.equal(page.status.classList.contains('error'), false);
 });
 
+test('the output panel under the editor shows the lines printed by the last run', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  assert.equal(page.output.textContent, '');
+  page.editor.value = 'kiír 2 + 3 * 4\nprint "hello';
+  page.run.dispatch('click');
+  assert.equal(page.status.textContent, 'Kész.');
+  assert.equal(page.output.textContent, '14\nhello');
+  // A runtime error keeps the lines printed before it.
+  page.editor.value = 'print 1\nprint 1 / 0';
+  page.run.dispatch('click');
+  assert.equal(page.status.classList.contains('error'), true);
+  assert.equal(page.output.textContent, '1');
+  // A run that prints nothing empties it, and a rerun for a resize keeps the lines.
+  page.editor.value = 'fd 10';
+  page.run.dispatch('click');
+  assert.equal(page.output.textContent, '');
+  page.editor.value = 'print 3';
+  page.run.dispatch('click');
+  page.canvas.size.width = 400;
+  for (const observer of page.observers) observer.callback([]);
+  assert.equal(page.output.textContent, '3');
+
+  // In the markup it comes after the editor, inside the editor's pane.
+  const pane = page.html.match(/<section\b[^>]*\beditor-pane\b[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
+  assert.ok(pane.indexOf('id="output"') > pane.indexOf('id="editor"'), 'the output is under the editor');
+});
+
+test('a program that prints too much shows the lines kept and the tooMuchOutput error', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const word = 'a'.repeat(600);
+  page.editor.value = 'print 1';
+  page.run.dispatch('click');
+  page.editor.value = `make "w "${word} repeat 900000 [print :w]`;
+  page.run.dispatch('click');
+  assert.equal(page.status.classList.contains('error'), true);
+  assert.equal(page.status.textContent.endsWith('This program prints too much, so I stopped it.'), true);
+  const lines = page.output.textContent.split('\n');
+  assert.ok(lines.length > 1000, 'the lines printed before the error are shown');
+  assert.ok(lines.every((line) => line === word));
+});
+
 // The line drawn by the program: the moveTo, lineTo and stroke of its first segment.
 function drawnLine(calls) {
   const moveTo = calls.findIndex(([name]) => name === 'moveTo');
@@ -636,7 +679,7 @@ test('the shipped index.html links files that exist and its entry script wires u
     delete globalThis.window;
   }
 
-  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'run', 'status']);
+  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'output', 'run', 'status']);
   assert.equal(page.editor.value, commands[0].example.hu, 'the entry script ran init');
   page.run.dispatch('click');
   assert.equal(page.status.textContent, 'Kész.');
@@ -1036,4 +1079,66 @@ test('the header wraps its controls onto a new line instead of pushing Run off a
   }
   // Run is never wider than the screen, even with a long label.
   assert.equal(cssValue(rules, '.run', 'max-width'), '100%');
+});
+
+// A CSS length in px: px, em, rem and lh lengths, and calc() with + - * / between them.
+// `em` is the element's font size in px and `lh` its line height in px; rem is 16 px.
+function lengthPx(value, { em = 16, lh = em * 1.2 } = {}) {
+  const tokens = value.replace(/\bcalc\(/g, '(').match(/\d*\.?\d+(?:px|rem|em|lh)?|[-+*/()]/g) ?? [];
+  let at = 0;
+  const units = { px: 1, rem: 16, em, lh, '': 1 };
+  const primary = () => {
+    const token = tokens[at++];
+    if (token === '(') {
+      const inner = sum();
+      at++;
+      return inner;
+    }
+    const [, number, unit] = token.match(/^(\d*\.?\d+)(px|rem|em|lh)?$/);
+    return Number(number) * units[unit ?? ''];
+  };
+  const product = () => {
+    let result = primary();
+    while (tokens[at] === '*' || tokens[at] === '/') result = tokens[at++] === '*' ? result * primary() : result / primary();
+    return result;
+  };
+  const sum = () => {
+    let result = product();
+    while (tokens[at] === '+' || tokens[at] === '-') result = tokens[at++] === '+' ? result + product() : result - product();
+    return result;
+  };
+  const result = sum();
+  assert.equal(at, tokens.length, `a length: ${value}`);
+  return result;
+}
+
+test('on a narrow screen the editor keeps at least four lines, and the output panel stays bounded', () => {
+  const rules = cssRules(readFileSync(new URL('../style.css', import.meta.url), 'utf8'));
+  // The editor's text: its font size, line height and padding (box-sizing is border-box).
+  const em = lengthPx(cssValue(rules, '#editor', 'font-size'));
+  const lh = Number(cssValue(rules, '#editor', 'line-height')) * em;
+  const padding = lengthPx(cssValue(rules, '#editor', 'padding'), { em });
+  const editorMin = lengthPx(cssValue(rules, '#editor', 'min-height') ?? '0', { em, lh });
+  assert.ok(editorMin - 2 * padding >= 4 * lh, `#editor has room for four lines: min-height ${editorMin}px`);
+
+  // The output panel scrolls within a bounded height, and gives way to the editor down to
+  // its own minimum when the pane is short.
+  const output = Object.fromEntries(
+    ['font-size', 'max-height', 'min-height', 'overflow-y', 'flex'].map((p) => [p, cssValue(rules, '.output', p)]),
+  );
+  assert.ok(output['max-height'], '.output has a max-height');
+  assert.match(output['overflow-y'] ?? '', /^(auto|scroll)$/);
+  assert.notEqual(output.flex, 'none', '.output may shrink');
+  const outputMin = lengthPx(output['min-height'] ?? '0', { em: lengthPx(output['font-size'] ?? '1rem') });
+
+  // The narrow layout's editor row holds the editor pane at its smallest: both titles (0.8rem
+  // text at a normal line height of about 1.25, 8 px padding above and below, a 1 px border
+  // each, two on the output title), the editor, the output panel and the pane's border.
+  const title = 0.8 * 16 * 1.25 + 16;
+  const paneMin = title + 1 + editorMin + title + 2 + outputMin + 2;
+  const narrow = [...new Set(rules.map((rule) => rule.media))].find((media) => /max-width/.test(media ?? ''));
+  const rows = cssValue(rules, '.workspace', 'grid-template-rows', narrow) ?? '';
+  const editorRow = rows.match(/^(max\([^)]*\)|\S+)/)?.[1] ?? '';
+  const rowMin = Math.max(...[...editorRow.matchAll(/(\d*\.?\d+)px/g)].map((m) => Number(m[1])));
+  assert.ok(rowMin >= paneMin, `the narrow editor row (${editorRow}) holds the editor pane (${Math.ceil(paneMin)}px)`);
 });
