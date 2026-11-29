@@ -75,12 +75,13 @@ export function baseName(name) {
   return name.replace(programFileEnding, '');
 }
 
-// The file name Save gives a program called `name`: `<name>.logo`. Characters no file name
-// may have (on any system) become dashes, and a name of only dots, dashes or white space is
-// replaced by `fallback`.
-export function logoFileName(name, fallback) {
+// The file name Save gives a program called `name`: `<name>.logo`; a picture of its drawing
+// is `<name>.png` or `<name>.svg` (`ending`). Characters no file name may have (on any
+// system) become dashes, and a name of only dots, dashes or white space is replaced by
+// `fallback`.
+export function logoFileName(name, fallback, ending = '.logo') {
   const cleaned = name.replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, '-').trim();
-  return `${/^[\s.-]*$/.test(cleaned) ? fallback : cleaned}.logo`;
+  return `${/^[\s.-]*$/.test(cleaned) ? fallback : cleaned}${ending}`;
 }
 
 // The program in a file's bytes (an ArrayBuffer or a Uint8Array): UTF-16 when it starts with

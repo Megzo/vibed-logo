@@ -174,6 +174,20 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   what is saved.
   The fake page in `test/app.test.js` has `location`, `history`, `navigator.clipboard` and
   `prompt` for this.
+- `src/svg.js`: `toSVG(result)`, pure: the segments of a run as an SVG picture, one `<line>`
+  each with its own `stroke` and `stroke-width`, round ends, y flipped (SVG's y grows
+  down), no turtle, `viewBox` cropped to the lines (half the pen width past each end) plus
+  a 10-pixel margin, `width`/`height` the viewBox size. Numbers, the viewBox's too, are written with `String(n)`,
+  never rounded (a 0.0000004 pen stays non-zero), and the bounds and size are kept to
+  `Number.MAX_VALUE`, so a span past it is never `Infinity`. An empty drawing is an empty
+  `<svg>` around the origin. `app.js`'s PNG and SVG buttons (`#export-png`,
+  `#export-svg`) download the last run's drawing (`current()`, rerun first if the canvas was
+  resized), named like Save with `.png`/`.svg`, the name taken at the click (a file opened
+  while `toBlob()` encodes does not rename it; the fake page's `document.encodings` defers
+  its callbacks); PNG is `render()` on a canvas of its own
+  (`document.createElement('canvas')`, which the fake page in `test/app.test.js` records),
+  at the canvas size and pixel ratio, with `{ background: '#ffffff', showTurtle: false }`;
+  no blob from `toBlob()` is `exportPngFailed`.
 - `src/turtle.js`: turtle state (`x`, `y`, `heading`, `visible`, `penDown`, `penColor`,
   `penSize`) and moves. `src/errors.js`: `LogoError`, whose `message` is `errorMessage('en')`.
 - `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports

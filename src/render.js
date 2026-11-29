@@ -7,8 +7,10 @@ const TURTLE_COLOR = '#2a9d8f';
 const TURTLE_SIZE = 12;
 
 // `size` is the canvas CSS size ({ width, height }, possibly fractional) and `dpr` the
-// device pixel ratio (window.devicePixelRatio), both passed in by app.js.
-export function render(canvas, { turtle, segments }, { width, height }, dpr = 1) {
+// device pixel ratio (window.devicePixelRatio), both passed in by app.js. The canvas is
+// left transparent unless a `background` colour is given, and `showTurtle: false` leaves the
+// turtle out (a picture of the drawing only, as the PNG export draws it).
+export function render(canvas, { turtle, segments }, { width, height }, dpr = 1, { background = null, showTurtle = true } = {}) {
   const bufferWidth = Math.round(width * dpr);
   const bufferHeight = Math.round(height * dpr);
   if (canvas.width !== bufferWidth || canvas.height !== bufferHeight) {
@@ -19,6 +21,10 @@ export function render(canvas, { turtle, segments }, { width, height }, dpr = 1)
   const ctx = canvas.getContext('2d');
   ctx.setTransform(1, 0, 0, 1, 0, 0);
   ctx.clearRect(0, 0, bufferWidth, bufferHeight);
+  if (background) {
+    ctx.fillStyle = background;
+    ctx.fillRect(0, 0, bufferWidth, bufferHeight);
+  }
   // One Logo step is one CSS pixel; origin in the centre, y grows upwards. The buffer size
   // is rounded, so each axis is scaled by its own buffer-to-CSS ratio, not by `dpr`: the
   // edges of the fence are then exactly the edges of the buffer. (A hidden canvas has a
@@ -38,7 +44,7 @@ export function render(canvas, { turtle, segments }, { width, height }, dpr = 1)
     ctx.stroke();
   }
 
-  if (turtle.visible) drawTurtle(ctx, turtle);
+  if (showTurtle && turtle.visible) drawTurtle(ctx, turtle);
 }
 
 function drawTurtle(ctx, { x, y, heading }) {

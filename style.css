@@ -151,8 +151,8 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-/* The editor's title bar: its title, and the Open and Save buttons at the other end, no
-   taller than a plain title. */
+/* A pane's title bar: its title, and its buttons at the other end (Open, Save and Share
+   for the editor, PNG and SVG for the drawing), no taller than a plain title. */
 .pane-header {
   display: flex;
   flex-wrap: wrap;

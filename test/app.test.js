@@ -11,6 +11,7 @@ import { languages, strings, translate } from '../src/i18n.js';
 import { run } from '../src/interpreter.js';
 import { seededRandom } from '../src/random.js';
 import { maxLinkLength, shareLink } from '../src/share.js';
+import { toSVG } from '../src/svg.js';
 
 function fakeContext(calls) {
   // Records every method call as [name, ...args] and every property set as ['set', name, value].
@@ -189,8 +190,30 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
   const blobs = new Map();
   let nextBlob = 1;
   document.visibilityState = 'visible';
+  // Every canvas the page made with document.createElement('canvas') (a PNG export draws
+  // on one), each with its own drawing calls; toBlob() gives a blob of the asked type, or
+  // null (as a browser does when the canvas is too big) when `canvasFails` is set; with
+  // `contextFails` set, getContext('2d') gives null, as a browser out of canvases does. A browser
+  // encodes the picture after the click: when `encodings` is an array, toBlob() puts a
+  // function there that calls back, for the test to call when it likes.
+  const canvases = [];
+  document.canvasFails = false;
+  document.contextFails = false;
+  document.encodings = null;
   document.createElement = (tag) => {
-    assert.equal(tag, 'a', 'the page only makes links');
+    if (tag === 'canvas') {
+      const made = fakeCanvas(element({ tag }), { width: 0, height: 0 }, []);
+      made.calls = [];
+      made.getContext = (kind) => (kind === '2d' && !document.contextFails ? fakeContext(made.calls) : null);
+      made.toBlob = (callback, type) => {
+        const encoded = () => callback(document.canvasFails ? null : new Blob(['PNG'], { type }));
+        if (document.encodings) document.encodings.push(encoded);
+        else encoded();
+      };
+      canvases.push(made);
+      return made;
+    }
+    assert.equal(tag, 'a', 'the page only makes links and canvases');
     const link = element({ tag, clicks: 0, href: '', download: '' });
     link.click = function click() {
       this.clicks++;
@@ -309,7 +332,7 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     },
   };
 
-  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries, timers, links, blobs, clipboard, history };
+  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries, timers, links, blobs, canvases, clipboard, history };
 }
 
 // The markup as the page shows it now: every wired element with its current attributes,
@@ -892,7 +915,7 @@ test('the shipped index.html links files that exist and its entry script wires u
   for (const path of imports) assert.ok(exists(path), `module ${path} exists`);
 
   // The elements the page looks up must be in the markup, each of the right kind.
-  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', share: 'button', 'open-file': 'input' };
+  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', share: 'button', 'open-file': 'input', 'export-png': 'button', 'export-svg': 'button' };
   for (const [id, tag] of Object.entries(kinds)) {
     assert.equal(tagWithId(html, id), tag, `#${id} is a <${tag}>`);
   }
@@ -923,10 +946,31 @@ test('the shipped index.html links files that exist and its entry script wires u
     delete globalThis.window;
   }
 
-  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'open', 'open-file', 'output', 'run', 'save', 'share', 'status']);
+  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'export-png', 'export-svg', 'open', 'open-file', 'output', 'run', 'save', 'share', 'status']);
   assert.equal(page.editor.value, commands[0].example.hu, 'the entry script ran init');
   page.run.dispatch('click');
   assert.equal(page.status.textContent, 'Kész.');
+
+  // The export buttons are labelled, with a tooltip, in the language of the page.
+  const exportButtons = {
+    hu: {
+      'export-png': ['PNG', 'A rajz letöltése PNG képként, fehér háttéren'],
+      'export-svg': ['SVG', 'A rajz letöltése SVG képként, amely nagyítva is éles marad'],
+    },
+    en: {
+      'export-png': ['PNG', 'Download the drawing as a PNG picture, on white'],
+      'export-svg': ['SVG', 'Download the drawing as an SVG picture, which stays sharp when enlarged'],
+    },
+  };
+  for (const lang of ['en', 'hu']) {
+    switchButton(page, lang).dispatch('click');
+    const shown = shownMarkup(page);
+    for (const [id, [label, title]] of Object.entries(exportButtons[lang])) {
+      assert.equal(textOf(shown, `[^>]*\\bid="${id}"`), label, `#${id}'s label in ${lang}`);
+      const tag = shown.match(new RegExp(`<button\\b[^>]*\\bid="${id}"[^>]*>`))[0];
+      assert.equal(attributes(tag).title, title, `#${id}'s tooltip in ${lang}`);
+    }
+  }
 });
 
 // The visible strings of the page as shown, from its markup.
@@ -2326,4 +2370,152 @@ test('Share copies no link for a program with a NUL character, which no link ope
     assert.doesNotMatch(strings[lang].shareNotText, /\.logo|\.txt/, lang);
     assert.doesNotMatch(strings[lang].shareNotText, new RegExp(strings[lang].save), lang);
   }
+});
+
+// Clicks the export button `id`: the one link the page made for it, its file name and its
+// blob.
+function download(page, id) {
+  const before = page.links.length;
+  page[id].dispatch('click');
+  assert.equal(page.links.length, before + 1, `#${id} makes one link`);
+  const link = page.links.at(-1);
+  assert.equal(link.clicks, 1, 'and clicks it');
+  const blob = page.blobs.get(link.href);
+  assert.ok(blob, 'the link is to a blob');
+  return { name: link.download, blob };
+}
+
+test('PNG downloads the canvas at its size, on white and without the turtle', () => {
+  const page = fakePage({ dpr: 2, width: 300, height: 200 });
+  init(page.document, page.window);
+  type(page, 'fd 1000 tsz "piros rt 90 fd 1000');
+  page.run.dispatch('click');
+  // The canvas grows (before its ResizeObserver has told the page), and the program is
+  // edited but not run: the picture is the program that was run, rerun inside the new
+  // fence, at the new size.
+  page.canvas.size.width = 400;
+  page.canvas.size.height = 300;
+  type(page, 'fd 10');
+  const shown = page.calls.length;
+  const { name, blob } = download(page, 'export-png');
+  assert.equal(name, `${strings.hu.defaultName}.png`);
+  assert.equal(blob.type, 'image/png');
+  // Drawn on a canvas of its own, as big as the one on screen: the page's canvas is not
+  // drawn again, and still shows the turtle.
+  assert.equal(page.calls.length, shown, 'the canvas on screen is left as it is');
+  assert.equal(page.canvases.length, 1);
+  const [picture] = page.canvases;
+  assert.equal(picture.width, 800);
+  assert.equal(picture.height, 600);
+  // White first, over the whole picture, then the lines in Logo coordinates, and no turtle.
+  // The white is filled after anything is cleared (a clear after it would leave the
+  // picture transparent), before the first line, and in buffer pixels (the identity
+  // transform), so it covers the whole buffer.
+  const fill = picture.calls.findIndex(([name]) => name === 'fillRect');
+  assert.ok(fill >= 0, 'the background is filled');
+  assert.deepEqual(picture.calls[fill], ['fillRect', 0, 0, 800, 600]);
+  assert.equal(picture.calls.filter(([name]) => name === 'fillRect').length, 1, 'filled once');
+  const fillStyle = picture.calls.slice(0, fill).filter(([name, prop]) => name === 'set' && prop === 'fillStyle').at(-1);
+  assert.deepEqual(fillStyle, ['set', 'fillStyle', '#ffffff']);
+  const transform = picture.calls.slice(0, fill).filter(([name]) => name === 'setTransform').at(-1);
+  assert.deepEqual(transform, ['setTransform', 1, 0, 0, 1, 0, 0], 'the white is filled in buffer pixels');
+  assert.ok(
+    !picture.calls.some(([name], i) => name === 'clearRect' && i > fill),
+    'nothing is cleared after the white',
+  );
+  const firstStroke = picture.calls.findIndex(([name]) => name === 'stroke');
+  assert.ok(firstStroke >= 0, 'the lines are drawn');
+  assert.ok(fill < firstStroke, 'the white is under the lines');
+  // Stopped by the new fence: 150 up and 200 to the right, not the old 100 and 150.
+  const path = picture.calls.filter(([name]) => name === 'moveTo' || name === 'lineTo');
+  assert.deepEqual(path, [
+    ['moveTo', 0, 0],
+    ['lineTo', 0, 150],
+    ['moveTo', 0, 150],
+    ['lineTo', 200, 150],
+  ]);
+  assert.ok(picture.calls.some(([name, prop, value]) => name === 'set' && prop === 'strokeStyle' && value === '#e63946'));
+  assert.ok(!picture.calls.some(([name]) => name === 'translate' || name === 'fill'), 'the turtle is not in the picture');
+});
+
+test('SVG downloads the drawing of the last run, named after the file opened', async () => {
+  const page = fakePage({ width: 300, height: 200 });
+  init(page.document, page.window);
+  type(page, 'fd 1000 rt 90 fd 1000');
+  page.run.dispatch('click');
+  // The canvas grows (before its ResizeObserver has told the page), and the program is
+  // edited but not run: the picture is the program that was run, rerun inside the new
+  // fence.
+  page.canvas.size.width = 400;
+  page.canvas.size.height = 300;
+  type(page, 'fd 10');
+  const { name, blob } = download(page, 'export-svg');
+  assert.equal(name, `${strings.hu.defaultName}.svg`);
+  assert.equal(blob.type, 'image/svg+xml');
+  const svg = await blob.text();
+  assert.equal(svg, toSVG(run('fd 1000 rt 90 fd 1000', { bounds: { width: 400, height: 300 } })));
+  // Stopped by the new fence: 150 up and 200 to the right, not the old 100 and 150 (y is
+  // flipped in SVG).
+  const ends = [...svg.matchAll(/<line\b[^>]*\/>/g)].map(([tag]) => {
+    const attrs = attributes(tag);
+    return ['x1', 'y1', 'x2', 'y2'].map((name) => Number(attrs[name]));
+  });
+  assert.deepEqual(ends, [
+    [0, 0, 0, -150],
+    [0, -150, 200, -150],
+  ]);
+  // After a file is opened and run, its pictures are named after it.
+  await open(page, new File(['fd 20'], 'ház.logo'));
+  page.run.dispatch('click');
+  assert.equal(download(page, 'export-svg').name, 'ház.svg');
+  assert.equal(download(page, 'export-png').name, 'ház.png');
+  // The blob URLs are let go of once the downloads have started.
+  page.timers.advance(60000);
+  assert.equal(page.blobs.size, 0);
+});
+
+test('a PNG still being made when another file is opened keeps the name of the file it was asked for', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  await open(page, new File(['fd 20'], 'ház.logo'));
+  page.run.dispatch('click');
+  page.document.encodings = [];
+  const before = page.links.length;
+  page['export-png'].dispatch('click');
+  assert.equal(page.document.encodings.length, 1, 'the picture is being made');
+  assert.equal(page.links.length, before, 'and not downloaded yet');
+  // Another file is opened while the browser makes the picture of the first one.
+  await open(page, new File(['rt 90 fd 20'], 'kert.logo'));
+  page.document.encodings.shift()();
+  assert.equal(page.links.length, before + 1);
+  assert.equal(page.links.at(-1).download, 'ház.png');
+});
+
+test('when the PNG cannot be made, nothing is downloaded and the child is told', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page.run.dispatch('click');
+  page.document.canvasFails = true;
+  const before = page.links.length;
+  page['export-png'].dispatch('click');
+  assert.equal(page.links.length, before, 'no link is made');
+  assert.equal(page.status.textContent, strings.hu.exportPngFailed);
+  assert.equal(page.status.classList.contains('error'), true);
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.status.textContent, strings.en.exportPngFailed);
+});
+
+test('when the browser gives no canvas to draw the PNG on, nothing is downloaded and the child is told', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page.run.dispatch('click');
+  page.document.contextFails = true;
+  const before = page.links.length;
+  page['export-png'].dispatch('click');
+  assert.equal(page.links.length, before, 'no link is made');
+  assert.equal(page.status.textContent, strings.hu.exportPngFailed);
+  assert.equal(page.status.classList.contains('error'), true);
+  // The page still works: the next PNG, with a canvas, is downloaded.
+  page.document.contextFails = false;
+  assert.equal(download(page, 'export-png').blob.type, 'image/png');
 });

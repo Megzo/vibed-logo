@@ -21,6 +21,7 @@ import {
   writeItem,
 } from './storage.js';
 import { canShare, maxLinkLength, programFromLink, shareLink } from './share.js';
+import { toSVG } from './svg.js';
 
 // Where the UI language choice is kept in localStorage.
 const languageKey = 'vibedLogo.language';
@@ -31,6 +32,9 @@ const saveDelay = 500;
 // How long a saved file's blob URL is kept after its download starts, in milliseconds: a
 // browser may still be reading it a while after the click.
 const downloadKeep = 40000;
+
+// The background of a PNG picture: the canvas itself is transparent over the page's white.
+const pictureBackground = '#ffffff';
 
 // A new seed for a Run's random numbers: a whole number from 0 up to 2^32 - 1.
 const randomSeed = () => Math.floor(Math.random() * 2 ** 32);
@@ -46,6 +50,8 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   const saveButton = document.getElementById('save');
   const fileInput = document.getElementById('open-file');
   const shareButton = document.getElementById('share');
+  const pngButton = document.getElementById('export-png');
+  const svgButton = document.getElementById('export-svg');
 
   // localStorage may be missing or refuse access (private mode, blocked storage): then the
   // language choice and the program last until the reload. Reading the property may throw
@@ -89,10 +95,14 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     result = run(source, { bounds, random: seededRandom(seed) });
     output.textContent = result.output.join('\n');
   }
-  function draw() {
+  // The result for the canvas as it is now: rerun first if its size changed since.
+  function current() {
     const size = cssSize();
     if (size.width !== bounds.width || size.height !== bounds.height) execute();
-    render(canvas, result, bounds, window.devicePixelRatio || 1);
+    return result;
+  }
+  function draw() {
+    render(canvas, current(), bounds, window.devicePixelRatio || 1);
   }
   execute();
 
@@ -174,14 +184,43 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   // the program as the editor holds it after the last Open, is known to be in one.
   let fileName = null;
   let opened = null;
-  saveButton.addEventListener('click', () => {
-    const blob = new window.Blob([editor.value], { type: 'text/plain;charset=utf-8' });
+  // The name of a file of the program as it is now, with `ending`.
+  const downloadName = (ending) => logoFileName(fileName ?? text('defaultName'), text('defaultName'), ending);
+  // Downloads `blob` as the file `name`.
+  function download(blob, name) {
     const url = window.URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.download = logoFileName(fileName ?? text('defaultName'), text('defaultName'));
+    link.download = name;
     link.click();
     window.setTimeout(() => window.URL.revokeObjectURL(url), downloadKeep);
+  }
+  saveButton.addEventListener('click', () => {
+    download(new window.Blob([editor.value], { type: 'text/plain;charset=utf-8' }), downloadName('.logo'));
+  });
+
+  // PNG and SVG download the drawing of the last run, as the canvas shows it, without the
+  // turtle. PNG is the canvas at its size and pixel ratio, drawn again on a canvas of its own
+  // over white; a browser that cannot make it (no 2D context for a new canvas, or a canvas
+  // too big for it, which gives no blob) downloads nothing, and the child is told. The
+  // browser makes the PNG after the click, so its name is taken at the click: a file opened
+  // meanwhile does not rename it. SVG is the lines as vectors, cropped to the drawing (toSVG).
+  const pngFailed = () => showStatus(() => text('exportPngFailed'), true, null);
+  pngButton.addEventListener('click', () => {
+    const name = downloadName('.png');
+    const picture = document.createElement('canvas');
+    if (!picture.getContext('2d')) {
+      pngFailed();
+      return;
+    }
+    render(picture, current(), bounds, window.devicePixelRatio || 1, { background: pictureBackground, showTurtle: false });
+    picture.toBlob((blob) => {
+      if (blob) download(blob, name);
+      else pngFailed();
+    }, 'image/png');
+  });
+  svgButton.addEventListener('click', () => {
+    download(new window.Blob([toSVG(current())], { type: 'image/svg+xml' }), downloadName('.svg'));
   });
 
   // Whether replacing the editor's program by `incoming` (from Open or a shared link) may
