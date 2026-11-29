@@ -17,6 +17,7 @@
           <button type="button" data-lang="hu"></button>
           <button type="button" data-lang="en"></button>
         </div>
+        <button id="gallery-open" class="gallery-button" type="button" data-i18n="gallery" data-i18n-title="galleryHint"></button>
         <button id="reference-open" class="reference-button" type="button" data-i18n="reference" data-i18n-title="referenceHint"></button>
         <button id="run" class="run" type="button" data-i18n-title="runShortcut">
           <span data-i18n="run"></span> <kbd data-i18n="runShortcut"></kbd>
@@ -68,6 +69,15 @@
         <button id="reference-close" class="reference-close" type="button" data-i18n="referenceClose"></button>
       </div>
       <div id="reference-list" class="reference-list"></div>
+    </dialog>
+
+    <!-- The example gallery: app.js fills the list from src/examples.js, in the UI language. -->
+    <dialog id="gallery" class="gallery" aria-labelledby="gallery-title">
+      <div class="gallery-header">
+        <h2 id="gallery-title" class="gallery-heading" data-i18n="galleryTitle"></h2>
+        <button id="gallery-close" class="gallery-close" type="button" data-i18n="galleryClose"></button>
+      </div>
+      <div id="gallery-list" class="gallery-list"></div>
     </dialog>
 
     <script type="module">

@@ -279,7 +279,8 @@ body {
   font-weight: 600;
 }
 
-/* The reference button in the header, beside the language switch. */
+/* The gallery and reference buttons in the header, beside the language switch. */
+.gallery-button,
 .reference-button {
   padding: 8px 16px;
   border: 1px solid var(--border);
@@ -292,6 +293,7 @@ body {
   cursor: pointer;
 }
 
+.gallery-button:hover,
 .reference-button:hover {
   border-color: var(--accent);
   color: var(--accent-dark);
@@ -299,8 +301,9 @@ body {
 
 /* The command reference: a dialog over the page, never wider or taller than the screen,
    with its title bar fixed and its list scrolling. On a phone it takes nearly the whole
-   screen, and its entries stack in one column. */
-.reference {
+   screen, and its entries stack in one column. The example gallery is a dialog like it. */
+.reference,
+.gallery {
   width: min(1040px, calc(100vw - 24px));
   max-width: calc(100vw - 24px);
   max-height: calc(100dvh - 24px);
@@ -312,16 +315,19 @@ body {
 }
 
 /* Only an open dialog is shown: a closed one keeps the browser's display: none. */
-.reference[open] {
+.reference[open],
+.gallery[open] {
   display: flex;
   flex-direction: column;
 }
 
-.reference::backdrop {
+.reference::backdrop,
+.gallery::backdrop {
   background: rgba(43, 45, 66, 0.45);
 }
 
-.reference-header {
+.reference-header,
+.gallery-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -331,12 +337,14 @@ body {
   border-bottom: 1px solid var(--border);
 }
 
-.reference-title {
+.reference-title,
+.gallery-heading {
   margin: 0;
   font-size: 1.2rem;
 }
 
 .reference-close,
+.gallery-close,
 .reference-try {
   padding: 4px 12px;
   border: 1px solid var(--border);
@@ -356,7 +364,8 @@ body {
   color: #fff;
 }
 
-.reference-close:hover {
+.reference-close:hover,
+.gallery-close:hover {
   border-color: var(--accent);
   color: var(--accent-dark);
 }
@@ -450,6 +459,59 @@ body {
   font-size: 0.9rem;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
+}
+
+/* The gallery: a narrower dialog, its examples a grid of cards, as many columns as fit, at
+   least one, each a button with a picture of the drawing over its title. */
+.gallery {
+  width: min(820px, calc(100vw - 24px));
+}
+
+.gallery-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 140px), 1fr));
+  gap: 10px;
+  padding: 16px;
+}
+
+.gallery-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.gallery-item:hover,
+.gallery-item:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent-dark);
+}
+
+.gallery-preview {
+  display: block;
+  width: 100%;
+  max-width: 100%;
+  aspect-ratio: 1;
+  object-fit: contain;
+  border-radius: 6px;
+  background: #fff;
+}
+
+.gallery-title {
+  overflow-wrap: anywhere;
+  text-align: center;
 }
 
 @media (max-width: 720px) {

@@ -123,6 +123,16 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   `#reference` dialog's list from it (again on a language switch); Try it is like an Open
   (`mayReplace()` asks `tryReplace`/`tryReplaceStored`, `readCount`, saved at once, no file
   name), then runs the example. The fake page makes generic elements with `children`.
+- `src/examples.js`: the example gallery, pure data: `examples`, each `{ id, title, program }`
+  with `title` and `program` per language (`{ en, hu }`), each program using only that
+  language's names, colour names and comments, line for line the same as the other.
+  `test/examples.test.js` checks each runs without errors in both languages and the two
+  draw the same, inside the fence of a phone's canvas (280 x 240) that stops none of their
+  moves, with a seeded random, that each draws its own shape (a new example adds a check of
+  one defining property to `shapes` there), and that its title and every comment line differ
+  between the languages (translated, not copied). `app.js` builds the `#gallery` dialog from it (a button per
+  example: an SVG picture of its drawing and its title, again on a language switch); picking
+  one loads its program in the UI language through the same path as Try it.
 - `src/colors.js`: the pen colours, one table: `id`, `names: { en, hu }` (one each, matched
   through `foldName()`), `css`. The first, black, is the starting pen colour.
 - `src/i18n.js`: the UI strings in both languages, `translate(lang, key, params)` and
@@ -155,7 +165,7 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   finished after an edit or a later choice (`readCount`), and asks
   `window.confirm(openReplace)` when `losesWork(program)`: the editor's program or the one
   in localStorage is non-empty, not an unedited example of the reference (the welcome one
-  included), not the incoming program and not
+  included) or of the gallery, in either language, not the incoming program and not
   `opened` (`editor.value` as it was after the last file Open; a textarea turns CRLF and CR
   into LF, and so does the fake editor in `test/app.test.js`). A typing save still waiting
   is stored first; when the stored program then differs from the editor's and may be lost
@@ -217,7 +227,7 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   the same format without `inputs` and `run`, never looked up; a new one adds what its
   example must contain to `syntaxShows` in `test/commands.test.js`. No command name is
   hard-coded anywhere else, not even in `index.html` (the starter program comes from the
-  table).
+  table); only the gallery's programs in `src/examples.js` are written out, as data.
 - Names are looked up through `foldName()` (NFD, combining marks dropped, lower case), so
   matching is case- and accent-insensitive. No two primitives may fold to the same name.
 - Everything except `render.js` and `app.js` is pure: no DOM, no globals, runs in Node.

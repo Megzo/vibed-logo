@@ -10,6 +10,7 @@ import { commands, syntaxForms } from '../src/commands.js';
 import { languages, strings, translate } from '../src/i18n.js';
 import { run } from '../src/interpreter.js';
 import { seededRandom } from '../src/random.js';
+import { examples } from '../src/examples.js';
 import { reference } from '../src/reference.js';
 import { maxLinkLength, shareLink } from '../src/share.js';
 import { toSVG } from '../src/svg.js';
@@ -80,8 +81,8 @@ function fakeTimers() {
 // The page's address in a fake tab: `url` may have a fragment (a shared link).
 const pageAddress = 'https://example.org/somewhere/vibed-logo/index.html';
 
-// The elements the page may make for the command reference.
-const referenceTags = ['section', 'h3', 'article', 'p', 'span', 'code', 'var', 'pre', 'button', 'div'];
+// The elements the page may make for the command reference and the example gallery.
+const referenceTags = ['section', 'h3', 'article', 'p', 'span', 'code', 'var', 'pre', 'button', 'div', 'img'];
 
 function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage = fakeStorage(), rawLineEndings = false, url = pageAddress } = {}) {
   const html = shippedHtml();
@@ -226,8 +227,8 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
       return made;
     }
     if (tag !== 'a') {
-      // The reference is built of plain elements.
-      assert.ok(referenceTags.includes(tag), `the page only makes links, canvases and the reference's elements, not <${tag}>`);
+      // The reference and the gallery are built of plain elements.
+      assert.ok(referenceTags.includes(tag), `the page only makes links, canvases and the reference's and gallery's elements, not <${tag}>`);
       return element({ tag });
     }
     const link = element({ tag, clicks: 0, href: '', download: '' });
@@ -238,8 +239,8 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     return link;
   };
   // A dialog shown with showModal() is open until close().
-  if (byId.reference) {
-    Object.assign(byId.reference, {
+  for (const dialog of [byId.reference, byId.gallery].filter(Boolean)) {
+    Object.assign(dialog, {
       open: false,
       showModal() {
         this.open = true;
@@ -943,7 +944,7 @@ test('the shipped index.html links files that exist and its entry script wires u
   for (const path of imports) assert.ok(exists(path), `module ${path} exists`);
 
   // The elements the page looks up must be in the markup, each of the right kind.
-  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', share: 'button', 'open-file': 'input', 'export-png': 'button', 'export-svg': 'button', 'reference-open': 'button', reference: 'dialog', 'reference-close': 'button', 'reference-list': 'div' };
+  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', share: 'button', 'open-file': 'input', 'export-png': 'button', 'export-svg': 'button', 'reference-open': 'button', reference: 'dialog', 'reference-close': 'button', 'reference-list': 'div', 'gallery-open': 'button', gallery: 'dialog', 'gallery-close': 'button', 'gallery-list': 'div' };
   for (const [id, tag] of Object.entries(kinds)) {
     assert.equal(tagWithId(html, id), tag, `#${id} is a <${tag}>`);
   }
@@ -974,7 +975,7 @@ test('the shipped index.html links files that exist and its entry script wires u
     delete globalThis.window;
   }
 
-  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'export-png', 'export-svg', 'open', 'open-file', 'output', 'reference', 'reference-close', 'reference-list', 'reference-open', 'run', 'save', 'share', 'status']);
+  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'export-png', 'export-svg', 'gallery', 'gallery-close', 'gallery-list', 'gallery-open', 'open', 'open-file', 'output', 'reference', 'reference-close', 'reference-list', 'reference-open', 'run', 'save', 'share', 'status']);
   assert.equal(page.editor.value, commands[0].example.hu, 'the entry script ran init');
   page.run.dispatch('click');
   assert.equal(page.status.textContent, 'Kész.');
@@ -1370,9 +1371,9 @@ test('a long status message scrolls inside a bounded status line instead of sque
 test('the header wraps its controls onto a new line instead of pushing Run off a narrow screen', () => {
   const html = shippedHtml();
   const rules = cssRules(readFileSync(new URL('../style.css', import.meta.url), 'utf8'));
-  // The header is a flex row of the brand and the actions (the switch, the reference button
-  // and Run); both rows wrap, so on a 320 px phone the actions drop under the brand and Run
-  // under the switch.
+  // The header is a flex row of the brand and the actions (the switch, the gallery and
+  // reference buttons and Run); both rows wrap, so on a 320 px phone the actions drop under
+  // the brand and Run under the switch.
   const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/);
   assert.ok(header, 'index.html has a <header>');
   const headerClasses = (attributes(header[0].match(/^<header\b[^>]*>/)[0]).class ?? '').split(/\s+/);
@@ -1388,7 +1389,7 @@ test('the header wraps its controls onto a new line instead of pushing Run off a
     childElements(html.match(/<div\b[^>]*\bclass="topbar-actions"[^>]*>([\s\S]*?)<\/div>\s*<\/header>/)[1]).map(
       ({ classes }) => classes,
     ),
-    [['lang-switch'], ['reference-button'], ['run']],
+    [['lang-switch'], ['gallery-button'], ['reference-button'], ['run']],
   );
   for (const selector of ['.topbar', '.topbar-actions']) {
     assert.equal(cssValue(rules, selector, 'display'), 'flex', `${selector} is a flex row`);
@@ -2801,4 +2802,170 @@ test('the reference fits a narrow screen: bounded by the viewport, scrolling, on
     assert.equal(cssValue(rules, selector, 'overflow-wrap'), 'anywhere', `${selector} wraps`);
   }
   assert.equal(cssValue(rules, '.reference-example', 'white-space'), 'pre-wrap');
+});
+
+// The gallery's item for an example, as the page shows it.
+function galleryItem(page, id) {
+  const found = [...descendants(page['gallery-list'])].filter((node) => node.attrs['data-example'] === id);
+  assert.equal(found.length, 1, `the gallery shows ${id} once`);
+  return found[0];
+}
+
+// Clicks an example in the gallery.
+function pickExample(page, id) {
+  const item = galleryItem(page, id);
+  assert.equal(item.tag, 'button', `${id} is a button`);
+  return item.dispatch('click');
+}
+
+const exampleById = (id) => examples.find((example) => example.id === id);
+
+test('the gallery button opens the gallery, and its close button or the backdrop closes it', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  assert.equal(page.gallery.open, false, 'closed at first');
+  page['gallery-open'].dispatch('click');
+  assert.equal(page.gallery.open, true);
+  page['gallery-close'].dispatch('click');
+  assert.equal(page.gallery.open, false);
+  page['gallery-open'].dispatch('click');
+  page.gallery.dispatch('click', { target: page['gallery-list'] });
+  assert.equal(page.gallery.open, true, 'a click inside keeps it open');
+  page.gallery.dispatch('click', { target: page.gallery });
+  assert.equal(page.gallery.open, false, 'a click on the backdrop closes it');
+});
+
+test('the gallery shows every example, in order, with its title and a picture of its drawing', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const items = [...descendants(page['gallery-list'])].filter((node) => 'data-example' in node.attrs);
+  assert.deepEqual(items.map((item) => item.attrs['data-example']), examples.map(({ id }) => id));
+  for (const { id, title, program } of examples) {
+    const item = galleryItem(page, id);
+    assert.equal(item.attrs.type, 'button');
+    assert.deepEqual(withClass(item, 'gallery-title').map((el) => el.textContent), [title.hu]);
+    // The picture is the example's drawing, decoration only: the title names the button.
+    const [picture] = withClass(item, 'gallery-preview');
+    assert.equal(picture.tag, 'img');
+    assert.equal(picture.attrs.alt, '');
+    const prefix = 'data:image/svg+xml,';
+    assert.ok(picture.attrs.src.startsWith(prefix), `${id}: an SVG picture`);
+    const svg = decodeURIComponent(picture.attrs.src.slice(prefix.length));
+    assert.equal(svg, toSVG(run(program.hu, { random: seededRandom(1) })), `${id}: its drawing`);
+  }
+});
+
+test('the gallery follows the UI language switch', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page['gallery-open'].dispatch('click');
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.gallery.open, true, 'it stays open');
+  assert.deepEqual(
+    examples.map(({ id }) => withClass(galleryItem(page, id), 'gallery-title')[0].textContent),
+    examples.map(({ title }) => title.en),
+  );
+  switchButton(page, 'hu').dispatch('click');
+  assert.equal(withClass(galleryItem(page, 'tree'), 'gallery-title')[0].textContent, exampleById('tree').title.hu);
+});
+
+test('picking an example puts it into the editor in the UI language, runs it and closes the gallery', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page['gallery-open'].dispatch('click');
+  page.calls.length = 0;
+  pickExample(page, 'star');
+  const { program } = exampleById('star');
+  assert.equal(page.editor.value, program.hu);
+  assert.equal(page.gallery.open, false);
+  assert.equal(page.status.textContent, strings.hu.done);
+  const strokes = page.calls.filter(([name]) => name === 'stroke').length;
+  assert.ok(strokes >= run(program.hu).segments.length, 'the example is drawn');
+  assert.equal(storedProgram(page), program.hu, 'kept like an opened program');
+  // In English, the English program.
+  switchButton(page, 'en').dispatch('click');
+  page['gallery-open'].dispatch('click');
+  pickExample(page, 'snowflake');
+  assert.equal(page.editor.value, exampleById('snowflake').program.en);
+  assert.equal(page.status.textContent, strings.en.done);
+  assert.deepEqual(page.window.confirms, [], 'an example replaces the welcome example or another example unasked');
+});
+
+test("picking an example asks before replacing the child's program, and keeps it if they say no", () => {
+  for (const answer of [false, true]) {
+    const page = fakePage();
+    init(page.document, page.window);
+    type(page, 'fd 77\nrt 90');
+    page['gallery-open'].dispatch('click');
+    page.window.confirmAnswer = answer;
+    pickExample(page, 'flower');
+    assert.deepEqual(page.window.confirms, [strings.hu.tryReplace]);
+    if (answer) {
+      assert.equal(page.editor.value, exampleById('flower').program.hu);
+      assert.equal(storedProgram(page), exampleById('flower').program.hu);
+      assert.equal(page.gallery.open, false);
+    } else {
+      assert.equal(page.editor.value, 'fd 77\nrt 90', 'no: the program stays');
+      assert.equal(storedProgram(page), 'fd 77\nrt 90', 'no: its saved copy stays');
+      assert.equal(page.gallery.open, true, 'no: the gallery stays open');
+    }
+  }
+});
+
+test('picking an example says when the program saved in this browser, hidden behind a shared one, would be replaced too', () => {
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77' }), url: shareLink(pageAddress, 'előre 10') });
+  init(page.document, page.window);
+  page.window.confirms.length = 0;
+  page.window.confirmAnswer = false;
+  pickExample(page, 'square');
+  assert.deepEqual(page.window.confirms, [strings.hu.tryReplaceStored]);
+  assert.equal(storedProgram(page), 'fd 77');
+});
+
+test('an unedited gallery example, in either language, is no work to lose; an edited one is', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  pickExample(page, 'spiral');
+  // Shown in English after a switch, the Hungarian example is still the example.
+  switchButton(page, 'en').dispatch('click');
+  tryIt(page, 'forward');
+  pickExample(page, 'tree');
+  page.window.confirmAnswer = false;
+  await open(page, new File(['fd 5'], 'kicsi.logo'));
+  assert.equal(page.editor.value, 'fd 5');
+  pickExample(page, 'square');
+  assert.deepEqual(page.window.confirms, [], 'nothing asked over an example or a file just opened');
+  // A reload with the example saved asks nothing either.
+  const again = fakePage({ storage: page.storage, url: shareLink(pageAddress, 'előre 10') });
+  init(again.document, again.window);
+  assert.equal(again.editor.value, 'előre 10');
+  assert.deepEqual(again.window.confirms, []);
+  // Edited, it is the child's own program.
+  type(page, `${exampleById('square').program.en}forward 10\n`);
+  pickExample(page, 'star');
+  assert.deepEqual(page.window.confirms, [strings.en.tryReplace]);
+  assert.equal(page.editor.value, `${exampleById('square').program.en}forward 10\n`);
+});
+
+test('a file read slowly does not replace an example picked meanwhile', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const { file, finish } = slowFile('lassú.logo', 'előre 5');
+  const reading = choose(page, file);
+  pickExample(page, 'flower');
+  finish();
+  await reading;
+  assert.equal(page.editor.value, exampleById('flower').program.hu);
+});
+
+test('the gallery fits a narrow screen: bounded by the viewport, scrolling, as many columns as fit', () => {
+  const rules = cssRules(readFileSync(new URL('../style.css', import.meta.url), 'utf8'));
+  const bounded = (value, unit) => new RegExp(`\\d(${unit}|%)`).test(value ?? '');
+  assert.ok(bounded(cssValue(rules, '.gallery', 'width') ?? cssValue(rules, '.gallery', 'max-width'), 'd?vw'), '.gallery is no wider than the screen');
+  assert.ok(bounded(cssValue(rules, '.gallery', 'max-height'), 'd?vh'), '.gallery is no taller than the screen');
+  assert.match(cssValue(rules, '.gallery-list', 'overflow-y') ?? '', /^(auto|scroll)$/, 'the list scrolls');
+  assert.equal(cssValue(rules, '.gallery-list', 'display'), 'grid');
+  assert.match(cssValue(rules, '.gallery-list', 'grid-template-columns') ?? '', /minmax\(\s*min\(\s*100%/);
+  // A picture never widens its card.
+  assert.equal(cssValue(rules, '.gallery-preview', 'max-width') ?? cssValue(rules, '.gallery-preview', 'width'), '100%');
 });

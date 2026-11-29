@@ -5,6 +5,7 @@
 // 32-bit integer (not a fraction like Math.random() gives, which seededRandom() makes 0).
 
 import { commands } from './commands.js';
+import { examples } from './examples.js';
 import { defaultLanguage, errorMessage, languages, translate } from './i18n.js';
 import { run } from './interpreter.js';
 import { seededRandom } from './random.js';
@@ -57,6 +58,10 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   const referenceDialog = document.getElementById('reference');
   const referenceClose = document.getElementById('reference-close');
   const referenceList = document.getElementById('reference-list');
+  const galleryButton = document.getElementById('gallery-open');
+  const galleryDialog = document.getElementById('gallery');
+  const galleryClose = document.getElementById('gallery-close');
+  const galleryList = document.getElementById('gallery-list');
 
   // localStorage may be missing or refuse access (private mode, blocked storage): then the
   // language choice and the program last until the reload. Reading the property may throw
@@ -228,16 +233,20 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     download(new window.Blob([toSVG(current())], { type: 'image/svg+xml' }), downloadName('.svg'));
   });
 
-  // Whether replacing the editor's program by `incoming` (from Open, a shared link or Try
-  // it) may lose work: the program in the editor, or the one saved in localStorage (a draft
-  // a shared program hides until it is edited), is worth keeping and kept nowhere else. A
-  // program is not when it is empty, an example of the reference (the welcome example is
-  // the first one) in either language, unedited, the same as `incoming`, or the program of
-  // the last file opened as the editor holds it (`opened`); a shared program is never in a
-  // file.
+  // Whether replacing the editor's program by `incoming` (from Open, a shared link, Try it
+  // or the gallery) may lose work: the program in the editor, or the one saved in
+  // localStorage (a draft a shared program hides until it is edited), is worth keeping and
+  // kept nowhere else. A program is not when it is empty, an example of the reference (the
+  // welcome example is the first one) or of the gallery in either language, unedited, the
+  // same as `incoming`, or the program of the last file opened as the editor holds it
+  // (`opened`); a shared program is never in a file.
   const lf = (program) => program.replace(/\r\n?/g, '\n');
   const isExample = (program) =>
-    languages.some((lang) => reference(lang).some(({ entries }) => entries.some(({ example }) => example === program)));
+    languages.some(
+      (lang) =>
+        reference(lang).some(({ entries }) => entries.some(({ example }) => example === program)) ||
+        examples.some((example) => example.program[lang] === program),
+    );
   const mayLose = (program, incoming) =>
     typeof program === 'string' &&
     program.trim() !== '' &&
@@ -429,16 +438,43 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     if (event.target === referenceDialog) referenceDialog.close();
   });
 
-  // Try it puts an example into the editor and runs it. Like Open, it asks first when the
-  // editor's program or the saved one may be lost, and saves the example at once, so the
-  // next example tried asks nothing. The example is in no file: Save names it by default.
-  // A file still being read no longer replaces it.
-  function tryExample(example) {
+  // The example gallery, a dialog like the reference: a button for each example of
+  // examples.js, with its title in the UI language and a picture of its drawing (the same
+  // in both languages, a fixed seed for any random numbers), made again on every language
+  // switch. A click loads the example's program in the UI language, as Try it does.
+  function galleryItem({ id, title, program }) {
+    const item = element('button', 'gallery-item');
+    item.setAttribute('type', 'button');
+    item.setAttribute('data-example', id);
+    const picture = element('img', 'gallery-preview');
+    // Decoration: the title names the button.
+    picture.setAttribute('alt', '');
+    const drawing = toSVG(run(program[language], { random: seededRandom(1) }));
+    picture.setAttribute('src', `data:image/svg+xml,${encodeURIComponent(drawing)}`);
+    item.append(picture, element('span', 'gallery-title', title[language]));
+    item.addEventListener('click', () => tryExample(program[language], galleryDialog));
+    return item;
+  }
+  function showGallery() {
+    galleryList.replaceChildren(...examples.map(galleryItem));
+  }
+  galleryButton.addEventListener('click', () => galleryDialog.showModal());
+  galleryClose.addEventListener('click', () => galleryDialog.close());
+  galleryDialog.addEventListener('click', (event) => {
+    if (event.target === galleryDialog) galleryDialog.close();
+  });
+
+  // Try it, or an example picked in the gallery, puts an example into the editor and runs
+  // it, closing the dialog it was picked in. Like Open, it asks first when the editor's
+  // program or the saved one may be lost, and saves the example at once, so the next
+  // example tried asks nothing. The example is in no file: Save names it by default. A
+  // file still being read no longer replaces it.
+  function tryExample(example, dialog = referenceDialog) {
     if (!mayReplace(example, 'tryReplace', 'tryReplaceStored')) return;
     readCount++;
     editor.value = example;
     fileName = null;
-    referenceDialog.close();
+    dialog.close();
     runProgram();
     // After the run, so a failing save says so instead of its status.
     saver.save(editor.value);
@@ -483,6 +519,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
       button.setAttribute('aria-pressed', String(own === language));
     }
     showReference();
+    showGallery();
     showStatus();
   }
 
