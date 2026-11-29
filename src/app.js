@@ -1,16 +1,22 @@
 // UI wiring: runs the editor's program and shows the result on the canvas, in the output
 // panel and in the status line, and fills in the UI strings in the chosen language. `init(document, window)`
-// is called by index.html; the smoke test calls it with a fake DOM.
+// is called by index.html; the smoke test calls it with a fake DOM, and may pass
+// `{ newSeed }`, the function giving the seed of each Run's random numbers: an unsigned
+// 32-bit integer (not a fraction like Math.random() gives, which seededRandom() makes 0).
 
 import { commands } from './commands.js';
 import { defaultLanguage, errorMessage, languages, translate } from './i18n.js';
 import { run } from './interpreter.js';
+import { seededRandom } from './random.js';
 import { render } from './render.js';
 
 // Where the UI language choice is kept in localStorage.
 const languageKey = 'vibedLogo.language';
 
-export function init(document, window) {
+// A new seed for a Run's random numbers: a whole number from 0 up to 2^32 - 1.
+const randomSeed = () => Math.floor(Math.random() * 2 ** 32);
+
+export function init(document, window, { newSeed = randomSeed } = {}) {
   const editor = document.getElementById('editor');
   const runButton = document.getElementById('run');
   const canvas = document.getElementById('canvas');
@@ -45,10 +51,13 @@ export function init(document, window) {
   let source = '';
   let bounds;
   let result;
+  // Each Run picks the seed of its random numbers, and a rerun for a resize uses it again,
+  // so a program using random keeps its drawing when the canvas changes size.
+  let seed = 0;
   // The output panel shows the lines the last run printed, one per line.
   function execute() {
     bounds = cssSize();
-    result = run(source, { bounds });
+    result = run(source, { bounds, random: seededRandom(seed) });
     output.textContent = result.output.join('\n');
   }
   function draw() {
@@ -70,6 +79,7 @@ export function init(document, window) {
 
   function runProgram() {
     source = editor.value;
+    seed = newSeed();
     execute();
     draw();
     const { error } = result;

@@ -17,7 +17,7 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
 ```
 
 - `src/lexer.js`: `tokenize(source)` makes `number`, `word`, `quoted`, `variable` (`:side`,
-  value `side`), `operator` (`+ - * /`), `[`, `]`, `(` and `)` tokens, each with `line` and
+  value `side`), `operator` (`+ - * / = < >`, one character each), `[`, `]`, `(` and `)` tokens, each with `line` and
   `col` (1-based). As in UCBLogo, a variable name runs up to what ends a quoted word (below)
   or an infix operator character `+ - * / = < >`, so quotes, colons and other punctuation
   are part of it (`:my:side`, `:a"b`) while `:x+1` and `(:x)` still split. A minus sign
@@ -26,8 +26,8 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   anything but white space it is marked `unary` and never a difference, so `3 -1` is two
   values while `3 - 1`, `3-1` and `(2 + 3)-4` are differences. `"red` is a `quoted` token with the value `red`;
   as in UCBLogo it runs up to a space, `[`, `]`, `(`, `)` or `;`, so `"light-blue` is one word.
-  A `"` starts one only where a token can start; inside a word it is part of the word
-  (`setpc"red` is one word). `;` starts a comment to the end of the line; LF, CRLF and CR
+  A `"` starts one only where a token can start or right after an operator
+  (`(1<2)="true`); inside a word it is part of the word (`setpc"red` is one word). `;` starts a comment to the end of the line; LF, CRLF and CR
   all end a line. A word is read whole, then classified: `10`, `-10`, `.5` are numbers,
   `10fd` is a word. The source is scanned by Unicode code point: columns count code points,
   and an emoji is one character.
@@ -42,11 +42,14 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   (100) deep; the `[` one deeper is a `tooDeep` syntax error, so parsing and running never
   overflow the stack. Parsing is linear in the program size: a list's tokens are read once,
   and an instruction list's `body` is parsed from its `items`, reusing the nested list nodes.
-  Expressions: `* /` bind tighter than `+ -`, both tighter than a reporter's inputs, and a
+  Expressions: `* /` bind tighter than `+ -`, which bind tighter than the comparisons
+  `= < >`, all tighter than a reporter's inputs, and a
   chain of one precedence is one flat `infix` node (`first`, `rest`), evaluated in a loop;
   minus signs where a value is expected are one `negate` node with a `count`; parentheses
   share the `maxDepth` counter with lists (`tooDeep` with `bracket: '('`). So no
-  expression, however long, overflows the stack. Empty parentheses are `emptyParentheses`,
+  expression, however long, overflows the stack. The inputs of a reporter call with inputs
+  (`random random 10`) count towards the same `maxDepth` (`tooDeep` with `inputs: true` and
+  the reporter's `name`, at the one too many). Empty parentheses are `emptyParentheses`,
   a second value before the `)` (`(2 3)`) is `tooMuchInParentheses`, and a `(` with no `)`
   after it in its sequence is `unmatchedBracket`.
   Procedures: `to name :a ... end` is only read at the top level (a `to` in `[ ]` is
@@ -58,10 +61,23 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   a command object (`procedure: true`, inputs of type `any`, `body`) found through the same
   lookup as primitives, after them. `to` and `end` are table entries for their names only:
   their `run` is never called. A body is a syntax-checked sequence even if never called.
-- `src/interpreter.js`: `run(source, { bounds, maxSteps, maxOutput })` returns
+- `src/interpreter.js`: `run(source, { bounds, maxSteps, maxOutput, random })` returns
   `{ turtle, segments, output, error }` (`output`: the printed lines, as strings), never
-  throws for user mistakes. Input types (`number`, `word`, `numberOrWord`, `list`) are
-  checked here, at run time. Variables live in `ctx.variables`, keyed by `foldName()` of
+  throws for user mistakes. Input types (`number`, `word`, `numberOrWord`, `boolean`, `list`)
+  are checked here, at run time; a `boolean` (a condition) is only the word `true` or
+  `false`, in any case (`trueWord`/`isBoolean()` in `commands.js`), else `notABoolean`.
+  Comparisons report those words and, as in UCBLogo, take a word that looks like a number
+  (`wordNumber()` in `lexer.js`, the source's number syntax) as that number: `< >` take
+  numbers, `=` any two values: numbers by value, other words case-insensitively but with
+  their accents (NFC, not `foldName()`), lists member by member in a loop; a number never
+  equals another word, nor a word a list. Each comparison is one step, and each pair of list
+  members `=` compares one more. `random` is where
+  `random` gets its numbers, a function like `Math.random` (the default): tests pass
+  `seededRandom(seed)` from `src/random.js`, and `app.js` picks a seed per Run (from
+  `init(document, window, { newSeed })`: `newSeed()` must return an unsigned 32-bit integer
+  (0 up to 2^32 - 1), not a fraction like `Math.random()`, which `>>> 0` would make 0; the
+  default is `Math.floor(Math.random() * 2 ** 32)`, and tests pass known seeds)
+  and reuses it when a resize reruns the program, so a random drawing keeps its shape. Variables live in `ctx.variables`, keyed by `foldName()` of
   the name, like command names; reading an unset one is `unsetVariable`. Arithmetic is on
   numbers only (`wrongInputType` with the operator as `name`), `/` by 0 is `divideByZero`
   and a result or operand that is not finite (a huge literal is `Infinity`) is

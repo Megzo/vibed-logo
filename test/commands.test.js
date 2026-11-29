@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { commands, foldName } from '../src/commands.js';
 import { run } from '../src/interpreter.js';
+import { seededRandom } from '../src/random.js';
 import { tokenize } from '../src/lexer.js';
 
 test('no two primitives fold to the same name', () => {
@@ -32,7 +33,7 @@ test('folding drops case and accents', () => {
 });
 
 test('the registered primitives are exactly the ones built so far, with their aliases', () => {
-  // Issues #1, #3, #4, #5, #6 and #7 so far. Later issues extend this list with the commands they add.
+  // Issues #1, #3, #4, #5, #6, #7 and #8 so far. Later issues extend this list with the commands they add.
   assert.deepEqual(
     commands.map(({ id, names }) => ({ id, names })),
     [
@@ -58,6 +59,9 @@ test('the registered primitives are exactly the ones built so far, with their al
       { id: 'to', names: { en: ['to'], hu: ['tanuld'] } },
       { id: 'end', names: { en: ['end'], hu: ['vége'] } },
       { id: 'stop', names: { en: ['stop'], hu: ['állj'] } },
+      { id: 'if', names: { en: ['if'], hu: ['ha'] } },
+      { id: 'ifelse', names: { en: ['ifelse'], hu: ['hakülönben'] } },
+      { id: 'random', names: { en: ['random'], hu: ['véletlen'] } },
     ],
   );
 });
@@ -184,6 +188,48 @@ const exampleShows = {
       unstopped.segments.length > stopped.segments.length) ||
       'the instructions after it in its procedure are not skipped, or would draw nothing';
   },
+  // Of the lists after it, it runs the one after a true condition (2 > 1), and skips the
+  // other, which would draw something else.
+  if: ({ segments }, { after }) => {
+    const [ran, skipped] = topLists(after);
+    return (segments.length > 0 &&
+      JSON.stringify(segments) === JSON.stringify(run(ran).segments) &&
+      JSON.stringify(run(skipped).segments) !== JSON.stringify(segments)) ||
+      'it does not run its list after a true condition and skip the one after a false one';
+  },
+  // Its condition is false: it runs its second list, not its first, which draws otherwise.
+  ifelse: ({ segments }, { after }) => {
+    const [ifTrue, ifFalse] = topLists(after);
+    return (segments.length > 0 &&
+      JSON.stringify(segments) === JSON.stringify(run(ifFalse).segments) &&
+      JSON.stringify(run(ifTrue).segments) !== JSON.stringify(segments)) ||
+      'with a false condition it does not run its second list instead of its first';
+  },
+  // Each line is a whole number of steps below its input long, and the lengths are not all
+  // the same: with numbers from a source that always gives 0, all of them are 0 long.
+  random: ({ segments }, { through, after }) => {
+    const limit = Number(after.trim().split(/[\s\]]+/)[0]);
+    const lengths = segments.map(({ x1, y1, x2, y2 }) => Math.hypot(x2 - x1, y2 - y1));
+    const zero = run(through + after, { random: () => 0 }).segments;
+    return (lengths.length > 1 &&
+      lengths.every((l) => Math.abs(l - Math.round(l)) < 1e-9 && l < limit) &&
+      new Set(lengths.map(Math.round)).size > 1 &&
+      zero.every(({ x1, y1, x2, y2 }) => x1 === x2 && y1 === y2)) ||
+      'its lines are not whole numbers of steps below its input long, or not of different lengths';
+  },
+};
+
+// The text inside each [ ] at the top level of a source, in order.
+const topLists = (source) => {
+  const tokens = tokenize(source);
+  const lists = [];
+  let depth = 0;
+  let start = 0;
+  for (const token of tokens) {
+    if (token.type === '[' && depth++ === 0) start = indexOf(source, token) + 1;
+    else if (token.type === ']' && --depth === 0) lists.push(source.slice(start, indexOf(source, token)));
+  }
+  return lists;
 };
 
 // The `end` names of both languages, folded.
@@ -252,7 +298,8 @@ test('every command example uses the command and does what it shows, in both lan
       );
       assert.ok(at >= 0, `${label} uses ${command.id} by one of its ${lang} names`);
       const parts = splitAt(example, tokens, at);
-      const result = run(example);
+      // A fixed seed, so the random example draws the same lines every run.
+      const result = run(example, { random: seededRandom(1) });
       assert.equal(result.error, null, label);
       const shown = check(result, parts);
       assert.equal(shown, true, `${label}: ${shown}`);

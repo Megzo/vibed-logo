@@ -20,13 +20,15 @@ const messages = {
   notInRepeat: ({ name }) => `${name} only works inside a loop.`,
   tooLong: () => 'This program runs too long, so I stopped it.',
   tooMuchOutput: () => 'This program prints too much, so I stopped it.',
-  // A syntax error (a `bracket` too many) or, at run time, procedures calling procedures
-  // too deep.
-  tooDeep: ({ bracket }) =>
+  // A syntax error (a `bracket` too many, or reporter calls in each other's `inputs`) or, at
+  // run time, procedures calling procedures too deep.
+  tooDeep: ({ bracket, inputs }) =>
     ({
       '(': 'There are too many ( ) inside each other here.',
       '[': 'There are too many [ ] inside each other here.',
-    })[bracket] ?? 'Too many procedures are running inside each other, so I stopped them. Does one call itself forever?',
+    })[bracket] ??
+    (inputs ? 'There are too many commands inside the inputs of each other here.' : null) ??
+    'Too many procedures are running inside each other, so I stopped them. Does one call itself forever?',
   unmatchedBracket: ({ bracket }) =>
     ({
       '[': 'This [ is never closed with a ].',
@@ -45,6 +47,8 @@ const messages = {
   toInsideList: ({ name }) => `${name} can't be inside [ ]: define a procedure on its own.`,
   endWithoutTo: ({ name }) => `${name} only works at the end of a procedure definition.`,
   notInProcedure: ({ name }) => `${name} only works inside a procedure.`,
+  notABoolean: ({ name, value }) => `${name} needs true or false as input, but got ${value}.`,
+  notPositiveWhole: ({ name, value }) => `${name} needs a whole number bigger than 0, but got ${value}.`,
 };
 
 export class LogoError extends Error {

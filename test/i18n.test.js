@@ -68,6 +68,11 @@ const programPairs = [
     'square 20\nto square :s repeat 4 [fd :s rt 90] half :s end\nto half :s fd :s / 2 stop fd :s end',
     'square 20\ntanuld square :s ism 4 [e :s j 90] half :s vége\ntanuld half :s e :s / 2 állj e :s vége',
   ],
+  // random 1 is always 0, so both runs draw the same.
+  [
+    'if 1 < 2 [fd 10] if 2 < 1 [fd 99] ifelse 3 = 3 [rt 90] [lt 90] fd 20 + random 1 pr 2 > 1',
+    'ha 1 < 2 [e 10] ha 2 < 1 [e 99] hakülönben 3 = 3 [j 90] [b 90] e 20 + véletlen 1 ki 2 > 1',
+  ],
 ];
 
 test('the program pairs use every name of every command', () => {

@@ -5,13 +5,15 @@
 //   id       stable identifier (the main English name)
 //   names    { en: [...], hu: [...] }, the first name of each list is the main one
 //   inputs   [{ name: { en, hu }, type }], type is 'number', 'word' (a quoted word, "red),
-//            'numberOrWord' (either) or 'list'; a literal list given to a 'list' input is
-//            an instruction list (see parser.js)
+//            'numberOrWord' (either), 'boolean' (the word true or false, see trueWord) or
+//            'list'; a literal list given to a 'list' input is an instruction list (see
+//            parser.js)
 //   outputs  true if the command reports a value (can be used as an input)
 //   doc      { en, hu }, one line each
 //   example  { en, hu }, a short program in each language that runs without errors
 //   run      (ctx, args, call) => value, ctx is { turtle, segments, output, variables, bounds,
-//            repcounts, runList, runProcedure, stop }, `call` the call node being run
+//            repcounts, random, runList, runProcedure, stop }, `call` the call node being
+//            run; ctx.random() gives a number from 0 up to (not including) 1
 //
 // `to` and `end` are keywords, not commands: the parser reads a definition from `to` to
 // `end` (see parser.js), so their `run` is never called and `to` lists no inputs.
@@ -302,7 +304,72 @@ export const commands = [
     },
     run: (ctx) => ctx.stop(),
   },
+  {
+    id: 'if',
+    names: { en: ['if'], hu: ['ha'] },
+    inputs: [
+      { name: { en: 'condition', hu: 'feltétel' }, type: 'boolean' },
+      { name: { en: 'instructions', hu: 'utasítások' }, type: 'list' },
+    ],
+    outputs: false,
+    doc: {
+      en: 'Runs the instructions in the [ ] only if the condition is true. For example: if :n < 5 [stop]',
+      hu: 'A [ ] közötti utasításokat csak akkor hajtja végre, ha a feltétel igaz. Például: ha :n < 5 [állj]',
+    },
+    example: {
+      en: 'if 2 > 1 [fd 100] if 1 > 2 [rt 90 fd 100]',
+      hu: 'ha 2 > 1 [előre 100] ha 1 > 2 [jobbra 90 előre 100]',
+    },
+    run: (ctx, [condition, list]) => {
+      if (isTrue(condition)) ctx.runList(list);
+    },
+  },
+  {
+    id: 'ifelse',
+    names: { en: ['ifelse'], hu: ['hakülönben'] },
+    inputs: [
+      { name: { en: 'condition', hu: 'feltétel' }, type: 'boolean' },
+      { name: { en: 'if true', hu: 'ha igaz' }, type: 'list' },
+      { name: { en: 'if false', hu: 'ha hamis' }, type: 'list' },
+    ],
+    outputs: false,
+    doc: {
+      en: 'Runs the instructions in the first [ ] if the condition is true, and the ones in the second [ ] if it is false.',
+      hu: 'Ha a feltétel igaz, az első [ ] közötti utasításokat hajtja végre, ha hamis, a második [ ] közöttieket.',
+    },
+    example: {
+      en: 'ifelse 1 > 2 [lt 90 fd 100] [rt 90 fd 100]',
+      hu: 'hakülönben 1 > 2 [balra 90 előre 100] [jobbra 90 előre 100]',
+    },
+    run: (ctx, [condition, ifTrue, ifFalse]) => ctx.runList(isTrue(condition) ? ifTrue : ifFalse),
+  },
+  {
+    id: 'random',
+    names: { en: ['random'], hu: ['véletlen'] },
+    inputs: [{ name: { en: 'limit', hu: 'határ' }, type: 'number' }],
+    outputs: true,
+    doc: {
+      en: 'Gives back a whole number picked by chance, from 0 up to one less than the given number.',
+      hu: 'Véletlenszerűen választ egy egész számot 0-tól a megadott számnál eggyel kisebbig.',
+    },
+    example: { en: 'repeat 20 [fd random 100 rt 90]', hu: 'ismételd 20 [előre véletlen 100 jobbra 90]' },
+    // As in UCBLogo, the limit must be a whole number bigger than 0. The numbers come from
+    // ctx.random (see run() in interpreter.js), so a test can make them the same each run.
+    run: (ctx, [limit]) => {
+      if (!Number.isFinite(limit)) throw new LogoError('numberTooBig');
+      if (!Number.isInteger(limit) || limit < 1) throw new LogoError('notPositiveWhole', { value: limit });
+      return Math.min(limit - 1, Math.floor(ctx.random() * limit));
+    },
+  },
 ];
+
+// The words a condition is made of: comparisons report them, and if and ifelse take them,
+// in any case ("TRUE works too), as in UCBLogo.
+export const trueWord = 'true';
+export const falseWord = 'false';
+export const isBoolean = (value) =>
+  typeof value === 'string' && [trueWord, falseWord].includes(value.toLowerCase());
+const isTrue = (value) => value.toLowerCase() === trueWord;
 
 // How a number or word is printed: a word as it is, without its quote, and a number as
 // UCBLogo prints it, to 15 significant digits without trailing zeros, so 0.1 + 0.2 prints

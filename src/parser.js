@@ -12,12 +12,13 @@
 //     operators of one precedence, left to right: `1 - 2 + 3` is one node, so a long sum
 //     is evaluated in a loop, not by recursion
 //
-// Expressions follow UCBLogo: `*` and `/` bind tighter than `+` and `-`, both tighter than
-// a reporter's inputs (`fd :side * 2` is fd (:side * 2)), and parentheses group. A minus
-// sign where a value is expected is a negation, bound to that one value (`- 3 + 4` is
-// (-3) + 4); after a complete expression it is a difference, unless the lexer marked it
-// `unary` (`3 -:x` is two values, see lexer.js). Parentheses count towards `maxDepth` like
-// lists, and minus signs are counted in a loop, so no expression overflows the stack.
+// Expressions follow UCBLogo: `*` and `/` bind tighter than `+` and `-`, which bind tighter
+// than the comparisons `= < >`, all of them tighter than a reporter's inputs (`fd :side * 2`
+// is fd (:side * 2)), and parentheses group. A minus sign where a value is expected is a
+// negation, bound to that one value (`- 3 + 4` is (-3) + 4); after a complete expression it is a difference, unless the lexer marked it
+// `unary` (`3 -:x` is two values, see lexer.js). Parentheses and the inputs of a reporter
+// call count towards `maxDepth` like lists, and minus signs are counted in a loop, so no
+// expression overflows the stack.
 //
 // A list's items are its word, quoted word and number tokens and its nested lists. A list
 // written as the input of a `list`-typed input (`repeat 4 [fd 10]`) is an instruction list:
@@ -60,8 +61,10 @@ function nodeText(node) {
 // An operand of an operator, in parentheses when it is a chain of operators itself.
 const operandText = (node) => (node.type === 'infix' ? `(${nodeText(node)})` : nodeText(node));
 
-// Which operators bind tighter: a chain of level 1 is made of chains of level 2.
-const precedence = { '+': 1, '-': 1, '*': 2, '/': 2 };
+// Which operators bind tighter: a chain of level 1 is made of chains of level 2, and so
+// on. The comparisons bind loosest, so `:n * 2 < 10 + 1` compares two results.
+const precedence = { '=': 1, '<': 1, '>': 1, '+': 2, '-': 2, '*': 3, '/': 3 };
+const tightest = 3;
 
 // How deep lists may be nested in each other. Parsing and running recurse once per level,
 // so a deeper program is a tooDeep error rather than a stack overflow.
@@ -163,12 +166,13 @@ export function parse(tokens) {
   // reach past the end of it.
   let items = tokens;
   let pos = 0;
-  // How many lists the one being read is inside.
+  // How many lists, parentheses and reporter inputs the one being read is inside.
   let depth = 0;
 
-  // One level deeper into a list or parentheses, opened by `token`.
-  function enter(token) {
-    if (depth === maxDepth) throw new LogoError('tooDeep', { bracket: token.type }, token.line, token.col);
+  // One level deeper into a list or parentheses opened by `token`, or into the inputs of
+  // the reporter call `token` (`params` say which, for the tooDeep message).
+  function enter(token, params = { bracket: token.type }) {
+    if (depth === maxDepth) throw new LogoError('tooDeep', params, token.line, token.col);
     depth++;
   }
 
@@ -300,8 +304,8 @@ export function parse(tokens) {
   // A chain of operators of precedence `level`, kept flat (see the node types above),
   // starting with `start` if its first value has already been read.
   function parseInfix(level, start = null) {
-    const operand = () => (level === 1 ? parseInfix(2) : parseNegation());
-    const first = level === 1 ? parseInfix(2, start) : (start ?? operand());
+    const operand = () => (level < tightest ? parseInfix(level + 1) : parseNegation());
+    const first = level < tightest ? parseInfix(level + 1, start) : (start ?? operand());
     const rest = [];
     while (pos < items.length) {
       const token = items[pos];
@@ -355,7 +359,13 @@ export function parse(tokens) {
         if (!command.outputs) {
           throw new LogoError('notAReporter', { name: token.value }, token.line, token.col);
         }
-        return parseCall(command);
+        // The inputs of a reporter are parsed by recursion (`random random random 10`), so
+        // they nest at most maxDepth deep too, counted with the lists and parentheses.
+        if (command.inputs.length === 0) return parseCall(command);
+        enter(token, { name: token.value, inputs: true });
+        const call = parseCall(command);
+        depth--;
+        return call;
       }
     }
   }

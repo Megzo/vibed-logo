@@ -23,6 +23,8 @@ test('each mistake has its own error code and a readable English message', () =>
     ['tv 0', 'notPositive', 'tv needs a number bigger than 0, but got 0.'],
     ['setpc 5', 'wrongInputType', 'setpc needs a word as input, but got 5.'],
     ['fd "red', 'wrongInputType', 'fd needs a number as input, but got "red.'],
+    ['if 5 [fd 10]', 'notABoolean', 'if needs true or false as input, but got 5.'],
+    ['fd random 0', 'notPositiveWhole', 'random needs a whole number bigger than 0, but got 0.'],
     [
       'setpc "nocolor',
       'unknownColor',

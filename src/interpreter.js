@@ -1,4 +1,4 @@
-// run(source, { bounds, maxSteps, maxOutput }) executes a whole program from a clean state
+// run(source, { bounds, maxSteps, maxOutput, random }) executes a whole program from a clean state
 // and returns { turtle, segments, output, error }: `output` is the lines the program
 // printed, as strings. It never throws for user mistakes: a LogoError comes back in
 // `error`. `bounds` ({ width, height } in steps, centred on the origin) is the fence:
@@ -10,7 +10,9 @@
 // counting one more for its line break. The print over it is a tooMuchOutput error, keeping
 // the lines before it, so the page never has to show more than that. Procedure calls and
 // the instruction lists they run nest at most `maxRunDepth` deep (tooDeep), so runaway
-// recursion never overflows the JavaScript stack.
+// recursion never overflows the JavaScript stack. `random` is where `random` gets its
+// numbers: a function like Math.random (the default), so a test, or a rerun of the same
+// drawing, can give it a seeded one (see seededRandom() in random.js).
 //
 // Values: numbers are JS numbers, quoted words strings without their quote, lists are
 // arrays of their items (nested lists are arrays too; a quoted word in a list keeps its
@@ -19,9 +21,9 @@
 // procedure it is in with ctx.stop(). Variables are kept in ctx.variables, by their folded name (see
 // foldName() in commands.js), so :SZÁM, :szam and :szám are one variable.
 
-import { foldName } from './commands.js';
+import { falseWord, foldName, isBoolean, trueWord } from './commands.js';
 import { LogoError } from './errors.js';
-import { tokenize } from './lexer.js';
+import { tokenize, wordNumber } from './lexer.js';
 import { parse } from './parser.js';
 import { createTurtle } from './turtle.js';
 
@@ -34,33 +36,87 @@ const inputTypes = {
   // An instruction list: a list from the source with a parsed body (see parser.js). The
   // parser gives one to every list that can reach a list input, so this is a safety net.
   list: { check: (value, ctx) => ctx.bodies.has(value), code: 'notAList' },
+  // A condition: the word true or false, in any case.
+  boolean: { check: (value) => isBoolean(value), code: 'notABoolean' },
   numberOrWord: {
     check: (value) => typeof value === 'number' || typeof value === 'string',
     code: 'wrongInputType',
   },
 };
 
-const arithmetic = {
-  '+': (a, b) => a + b,
-  '-': (a, b) => a - b,
-  '*': (a, b) => a * b,
-  '/': (a, b) => a / b,
+// The infix operators: what each takes on both sides, and what it gives back. Arithmetic
+// takes numbers. The comparisons report the word true or false and, as in UCBLogo, take a
+// word that looks like a number as that number (`"1.0 = 1`): `< >` take numbers, `=` any
+// two values (see equal()).
+const operators = {
+  '+': { operands: 'number', apply: (a, b) => a + b },
+  '-': { operands: 'number', apply: (a, b) => a - b },
+  '*': { operands: 'number', apply: (a, b) => a * b },
+  '/': { operands: 'number', apply: (a, b) => a / b },
+  '<': { operands: 'numeric', apply: (a, b) => logoWord(a < b) },
+  '>': { operands: 'numeric', apply: (a, b) => logoWord(a > b) },
+  '=': { operands: 'any', apply: (a, b, ctx, line, col) => logoWord(equal(a, b, ctx, line, col)) },
 };
+const logoWord = (truth) => (truth ? trueWord : falseWord);
 
-// The value of an operand of the operator `name`, which must be a (finite) number.
-function numberOperand(node, name, ctx) {
-  const value = evaluate(node, ctx);
-  if (typeof value !== 'number') {
-    throw new LogoError(
-      'wrongInputType',
-      { name, value: formatValue(value), expected: 'number' },
-      node.line,
-      node.col,
-    );
+// The number a value is: a number, or a word that looks like one; else null.
+function numberOf(value) {
+  if (typeof value === 'number') return value;
+  return typeof value === 'string' ? wordNumber(value) : null;
+}
+
+// Whether two values are equal, as UCBLogo's `=` says: two numbers (or words that look like
+// numbers) by value, two other words case-insensitively (accents count: "kék is not "kek),
+// two lists member by member, and nothing else. A number in a list must be finite, as an
+// operand must (see operand()). Lists are walked one pair of members at a time, in a loop
+// over a stack of (list, list, index) frames rather than by recursion, stopping at the first
+// pair that differs. Each pair is a step, charged before it is looked at, so comparing big
+// lists over and over is stopped by the step budget at the `=` (`line`/`col`).
+function equal(a, b, ctx, line, col) {
+  const frames = [];
+  // Whether x and y are equal as far as can be told without looking inside lists; two lists
+  // of the same length get a frame, to compare their members.
+  // A word or number is checked before anything is decided, so one paired with a list is
+  // numberTooBig just as at top level.
+  const same = (x, y) => {
+    const [xNumber, yNumber] = [numberOf(x), numberOf(y)];
+    for (const number of [xNumber, yNumber]) {
+      if (number !== null && !Number.isFinite(number)) throw new LogoError('numberTooBig', {}, line, col);
+    }
+    if (Array.isArray(x) || Array.isArray(y)) {
+      if (!Array.isArray(x) || !Array.isArray(y) || x.length !== y.length) return false;
+      if (x.length > 0) frames.push({ x, y, index: 0 });
+      return true;
+    }
+    if (xNumber !== null || yNumber !== null) return xNumber === yNumber;
+    return x.normalize('NFC').toLowerCase() === y.normalize('NFC').toLowerCase();
+  };
+  // The `=` itself is one step (charged by the caller), each pair of members one more.
+  if (!same(a, b)) return false;
+  while (frames.length > 0) {
+    const frame = frames[frames.length - 1];
+    if (frame.index === frame.x.length) {
+      frames.pop();
+      continue;
+    }
+    step(ctx, line, col);
+    const i = frame.index++;
+    if (!same(frame.x[i], frame.y[i])) return false;
   }
-  // A literal too big to be a number is Infinity: computing with it would hide that.
-  if (!Number.isFinite(value)) throw new LogoError('numberTooBig', {}, node.line, node.col);
-  return value;
+  return true;
+}
+
+// `value`, an operand of the operator `name` found at `line`/`col`, if it is of the type
+// the operator takes; for `< >` the number it is. A number must be finite: a literal too
+// big to be a number is Infinity, and computing with it would hide that.
+function operand(value, name, line, col) {
+  const { operands } = operators[name];
+  const number = operands === 'number' ? (typeof value === 'number' ? value : null) : numberOf(value);
+  if (operands !== 'any' && number === null) {
+    throw new LogoError('wrongInputType', { name, value: formatValue(value), expected: 'number' }, line, col);
+  }
+  if (number !== null && !Number.isFinite(number)) throw new LogoError('numberTooBig', {}, line, col);
+  return operands === 'any' ? value : number;
 }
 
 // A value as the user would write it: a word with its quote, a list in [ ].
@@ -109,18 +165,23 @@ function evaluate(node, ctx) {
       return ctx.variables.get(key);
     }
     case 'negate': {
-      const value = numberOperand(node.operand, '-', ctx);
+      const value = operand(evaluate(node.operand, ctx), '-', node.operand.line, node.operand.col);
       step(ctx, node.line, node.col);
       return node.count % 2 === 1 ? -value : value;
     }
     case 'infix': {
-      let value = numberOperand(node.first, node.rest[0].op, ctx);
-      for (const { op, operand, line, col } of node.rest) {
-        const right = numberOperand(operand, op, ctx);
+      // The left operand is the first value, then what the operator before gave back: in
+      // `1 < 2 < 3` the second < gets the word true, a mistake at the first <.
+      let value = evaluate(node.first, ctx);
+      let at = node.first;
+      for (const { op, operand: right, line, col } of node.rest) {
+        operand(value, op, at.line, at.col);
+        const rightValue = operand(evaluate(right, ctx), op, right.line, right.col);
         step(ctx, line, col);
-        if (op === '/' && right === 0) throw new LogoError('divideByZero', { name: op }, line, col);
-        value = arithmetic[op](value, right);
-        if (!Number.isFinite(value)) throw new LogoError('numberTooBig', {}, line, col);
+        if (op === '/' && rightValue === 0) throw new LogoError('divideByZero', { name: op }, line, col);
+        value = operators[op].apply(value, rightValue, ctx, line, col);
+        if (typeof value === 'number' && !Number.isFinite(value)) throw new LogoError('numberTooBig', {}, line, col);
+        at = { line, col };
       }
       return value;
     }
@@ -176,8 +237,14 @@ function isStackOverflow(err) {
 export const defaultMaxSteps = 1_000_000;
 export const defaultMaxOutput = 1_000_000;
 
-export function run(source, { bounds = null, maxSteps = defaultMaxSteps, maxOutput = defaultMaxOutput } = {}) {
+export function run(
+  source,
+  { bounds = null, maxSteps = defaultMaxSteps, maxOutput = defaultMaxOutput, random = Math.random } = {},
+) {
   const ctx = {
+    // Where random numbers come from: a function giving a number from 0 up to 1, as
+    // Math.random does.
+    random,
     turtle: createTurtle(),
     segments: [],
     // The lines printed so far, how many characters they take (each with its line break),

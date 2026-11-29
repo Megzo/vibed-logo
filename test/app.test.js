@@ -8,6 +8,8 @@ import { fileURLToPath } from 'node:url';
 import { init } from '../src/app.js';
 import { commands } from '../src/commands.js';
 import { languages, strings } from '../src/i18n.js';
+import { run } from '../src/interpreter.js';
+import { seededRandom } from '../src/random.js';
 
 function fakeContext(calls) {
   // Records every method call as [name, ...args] and every property set as ['set', name, value].
@@ -351,6 +353,35 @@ test('the output panel under the editor shows the lines printed by the last run'
   // In the markup it comes after the editor, inside the editor's pane.
   const pane = page.html.match(/<section\b[^>]*\beditor-pane\b[^>]*>([\s\S]*?)<\/section>/)?.[1] ?? '';
   assert.ok(pane.indexOf('id="output"') > pane.indexOf('id="editor"'), 'the output is under the editor');
+});
+
+test('a rerun for a resize draws with the random numbers of the run, a new run picks new ones', () => {
+  const page = fakePage({ width: 300, height: 200 });
+  // The seeds the page picks for its Runs, one each, in order.
+  const seeds = [111, 222];
+  init(page.document, page.window, { newSeed: () => seeds.shift() });
+  const program = 'repeat 3 [print random 1000000] rt random 360 fd 1000';
+  const printedWith = (seed) => run(program, { random: seededRandom(seed) }).output.join('\n');
+  assert.notEqual(printedWith(111), printedWith(222));
+  page.editor.value = program;
+  page.calls.length = 0;
+  page.run.dispatch('click');
+  assert.equal(page.status.textContent, 'Kész.');
+  assert.equal(page.output.textContent, printedWith(111));
+  // A bigger canvas: the same numbers, so the same line, only fenced in differently.
+  const direction = ([, x, y]) => Math.atan2(y, x);
+  const line = drawnLine(page.calls).find((call) => call[0] === 'lineTo');
+  page.canvas.size.width = 600;
+  page.canvas.size.height = 400;
+  page.calls.length = 0;
+  for (const observer of page.observers) observer.callback([]);
+  assert.equal(page.output.textContent, printedWith(111));
+  const rerun = drawnLine(page.calls).find((call) => call[0] === 'lineTo');
+  assert.ok(Math.abs(direction(rerun) - direction(line)) < 1e-9, JSON.stringify([line, rerun]));
+  // Pressing Run again is a new run, with the next seed.
+  page.run.dispatch('click');
+  assert.equal(page.output.textContent, printedWith(222));
+  assert.deepEqual(seeds, []);
 });
 
 test('a program that prints too much shows the lines kept and the tooMuchOutput error', () => {

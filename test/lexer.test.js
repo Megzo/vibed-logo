@@ -186,3 +186,51 @@ test('columns count whole Unicode code points, and an emoji is reported whole', 
     (err) => err.code === 'unexpectedChar' && err.params.char === '🙂' && err.line === 2 && err.col === 1,
   );
 });
+
+test('the comparisons = < > are operator tokens of one character each', () => {
+  const tokens = tokenize(':n<5 1 = 2 a>b <=');
+  assert.deepEqual(
+    tokens.map(({ type, value, col }) => [type, value, col]),
+    [
+      ['variable', 'n', 1],
+      ['operator', '<', 3],
+      ['number', 5, 4],
+      ['number', 1, 6],
+      ['operator', '=', 8],
+      ['number', 2, 10],
+      ['word', 'a', 12],
+      ['operator', '>', 13],
+      ['word', 'b', 14],
+      ['operator', '<', 16],
+      ['operator', '=', 17],
+    ],
+  );
+  // Inside a quoted word they are part of it.
+  assert.deepEqual(tokenize('"a<b').map(({ type, value }) => [type, value]), [['quoted', 'a<b']]);
+});
+
+test('a quote right after an operator or a ( starts a quoted word', () => {
+  assert.deepEqual(
+    tokenize('(1<2)="true 1+"2 :x-"a ("b'.normalize()).map(({ type, value, col }) => [type, value, col]),
+    [
+      ['(', '(', 1],
+      ['number', 1, 2],
+      ['operator', '<', 3],
+      ['number', 2, 4],
+      [')', ')', 5],
+      ['operator', '=', 6],
+      ['quoted', 'true', 7],
+      ['number', 1, 13],
+      ['operator', '+', 14],
+      ['quoted', '2', 15],
+      ['variable', 'x', 18],
+      ['operator', '-', 20],
+      ['quoted', 'a', 21],
+      ['(', '(', 24],
+      ['quoted', 'b', 25],
+    ],
+  );
+  for (const op of '+-*/=<>') {
+    assert.deepEqual(tokenize(`1${op}"a`).map(({ type }) => type), ['number', 'operator', 'quoted'], op);
+  }
+});
