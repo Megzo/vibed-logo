@@ -67,15 +67,58 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   }
   execute();
 
-  // The status line keeps how to say its message, so a language switch can say it again.
+  // The status line keeps how to say its message, so a language switch can say it again,
+  // and the line of the error it shows, if it has one: clicking the message (or Enter on
+  // it) selects that line in the editor.
   let message = () => text('hint');
   let isError = false;
-  function showStatus(newMessage = message, newIsError = isError) {
+  let errorLine = null;
+  function showStatus(newMessage = message, newIsError = isError, newErrorLine = errorLine) {
     message = newMessage;
     isError = newIsError;
+    errorLine = newErrorLine;
     status.textContent = message();
     status.classList.toggle('error', isError);
+    if (errorLine) {
+      status.setAttribute('tabindex', '0');
+      status.setAttribute('title', text('selectErrorHint'));
+    } else {
+      status.removeAttribute('tabindex');
+      status.removeAttribute('title');
+    }
   }
+
+  // Selects the line of the error in the editor, counting lines as the lexer does (LF,
+  // CRLF and CR each end one). The editor may have changed since the run: a line it no
+  // longer has selects nothing.
+  function selectErrorLine() {
+    if (!errorLine) return;
+    const breaks = /\r\n|\r|\n/g;
+    const text = editor.value;
+    let start = 0;
+    for (let line = 1; ; line++) {
+      const found = breaks.exec(text);
+      if (line === errorLine) {
+        editor.focus();
+        editor.setSelectionRange(start, found ? found.index : text.length);
+        return;
+      }
+      if (!found) return;
+      start = breaks.lastIndex;
+    }
+  }
+  // An edit may move the lines, so the line of the last run's error is no longer known:
+  // the message stays, but no longer selects a line until the next Run.
+  editor.addEventListener('input', () => {
+    if (errorLine) showStatus(message, isError, null);
+  });
+  status.addEventListener('click', selectErrorLine);
+  status.addEventListener('keydown', (event) => {
+    if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {
+      event.preventDefault();
+      selectErrorLine();
+    }
+  });
 
   function runProgram() {
     source = editor.value;
@@ -87,9 +130,10 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
       showStatus(
         () => (error.line ? text('errorAt', { line: error.line }) : '') + errorMessage(language, error),
         true,
+        error.line,
       );
     } else {
-      showStatus(() => text('done'), false);
+      showStatus(() => text('done'), false, null);
     }
   }
 

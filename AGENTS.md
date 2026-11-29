@@ -55,7 +55,7 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   Procedures: `to name :a ... end` is only read at the top level (a `to` in `[ ]` is
   `toInsideList`, a stray `end` `endWithoutTo`). Its name (else `noProcedureName`) and inputs are
   on the line of its `to`, as in UCBLogo: a `:x` on the next line is part of the body. A definition with no `end` is `missingEnd`
-  at the `to`, unless an `end` is hidden in a `[` never closed: then that `[` is
+  at the `to` (its `closer` param: the `end` name in the language of that `to`), unless an `end` is hidden in a `[` never closed: then that `[` is
   `unmatchedBracket`. All definitions are cut out of the tokens and collected before
   anything is parsed, so calls parse by arity even above the definition; the stretches between definitions are parsed each on its own. A procedure is
   a command object (`procedure: true`, inputs of type `any`, `body`) found through the same
@@ -106,19 +106,40 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   `ctx.errorCall`, the innermost procedure call it came out of (set by an assignment only
   in `runProcedure`'s `catch`), keeping what was drawn and printed. A command's `run` gets
   its call node as a third argument (`run(ctx, args, call)`).
-- `src/commands.js`: the command table, `foldName()` and `lookup()`.
+- `src/commands.js`: the command table, `foldName()`, `lookup()` and `closestName()`, which
+  the parser uses to add a `suggestion` param to `unknownCommand`: the closest primitive (any
+  language) or procedure name, as written in the table or the definition, by folded optimal
+  string alignment distance (a swap of neighbours is one mistake), at most 1 for a word of
+  3 to 5 letters, 2 for a longer one, none for a shorter one. The distance is banded by that
+  limit and gives up early, so a long word costs its length times the limit. Equally close
+  primitive names of both languages are settled by the language whose primitive names the
+  program calls more (`nameLanguage()`, counted over the calls the parser reads, in a second,
+  counting pass over the whole program after the error: not data-list words or quoted words);
+  a tie there is no suggestion. The UI language is not used (it never reaches `run()`).
 - `src/colors.js`: the pen colours, one table: `id`, `names: { en, hu }` (one each, matched
   through `foldName()`), `css`. The first, black, is the starting pen colour.
 - `src/i18n.js`: the UI strings in both languages, `translate(lang, key, params)` and
-  `errorMessage(lang, error)`, which says an error in the UI language when there is an
-  `error<Code>` string for its code (only `errorUnknownColor` so far) and falls back to the
-  English `error.message`. A param given per language (`{ en, hu }`) is said in `lang`.
+  `errorMessage(lang, error)`, which says an error (`{ code, params }`) by its `error<Code>`
+  string, or, for a code in `errorVariants` whose message depends on its params, by the
+  `error<Code><Variant>` its params pick (`errorKey()`, `errorKeys(code)`). A param given per
+  language (`{ en, hu }`) is said in `lang`, a list is joined with commas. A message names a
+  command only through its `name` param, as written, never by a name of its own. Every
+  param filled into an error message is directly in the quote marks of the language
+  (`„{name}”`, `“{name}”`; a variable with its colon, `„:{name}”`; only the colour list
+  `{colors}` is bare): a test scans every error string. Only error
+  strings start with `error` and a capital (besides `errorAt`): a test checks each belongs
+  to a thrown code. A new code, or a new variant, adds its strings in both languages and a
+  program making it to `errorCases` in `test/i18n.test.js`.
 - `src/turtle.js`: turtle state (`x`, `y`, `heading`, `visible`, `penDown`, `penColor`,
-  `penSize`) and moves. `src/errors.js`: `LogoError` and its messages.
+  `penSize`) and moves. `src/errors.js`: `LogoError`, whose `message` is `errorMessage('en')`.
 - `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports
   `init(document, window)`, called from `index.html`; `render(canvas, result, size, dpr)`
   gets the canvas CSS size and the pixel ratio passed in, so neither reads DOM globals.
   It scales each axis by the rounded backing-buffer size over the CSS size, not by `dpr`.
+  An error with a line makes the status line focusable (`tabindex`, a `title` hint); a
+  click or Enter on it selects that line of the editor (LF, CRLF and CR end a line). An
+  edit (`input` on the editor) drops that line, the `tabindex` and the hint, but keeps the
+  message.
 
 ## Rules
 
@@ -131,7 +152,7 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   matching is case- and accent-insensitive. No two primitives may fold to the same name.
 - Everything except `render.js` and `app.js` is pure: no DOM, no globals, runs in Node.
 - User mistakes are `LogoError(code, params, line, col)`, never plain `Error`s. Each code
-  has a message in `src/errors.js`. A syntax error draws nothing; a runtime error keeps
+  has a message in both languages in `src/i18n.js` (a test collects the codes thrown in `src/`). A syntax error draws nothing; a runtime error keeps
   what was drawn before it.
 - Logo coordinates: origin in the centre, y grows upwards, heading 0 is north and grows
   clockwise, in degrees. One turtle step is one CSS pixel.

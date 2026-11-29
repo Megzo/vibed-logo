@@ -93,7 +93,7 @@ test('a procedure that calls itself forever without moving is tooDeep at the cal
   assert.deepEqual([error.params.name, error.line, error.col], ['f', 2, 3]);
   assert.equal(
     error.message,
-    'Too many procedures are running inside each other, so I stopped them. Does one call itself forever?',
+    'I stopped the program because too many instructions were running inside one another. Check for nested [ ] blocks or a procedure that keeps calling itself.',
   );
 });
 
@@ -266,7 +266,7 @@ test('a missing end is a syntax error pointing at the to, and nothing runs', () 
   const { error, segments } = run('fd 10\nto square :s\n  repeat 4 [fd :s rt 90]\nsquare 50');
   assert.equal(error?.code, 'missingEnd');
   assert.deepEqual([error.params.name, error.line, error.col], ['square', 2, 1]);
-  assert.equal(error.message, 'The procedure square has no end.');
+  assert.equal(error.message, 'Add “end” at the end of the procedure “square”.');
   assert.equal(segments.length, 0);
   // A to before the end: the first procedure was never ended.
   const twice = run('to a fd 1\nto b fd 2 end').error;
@@ -351,18 +351,18 @@ test('to inside [ ] is toInsideList, and an end without to is endWithoutTo', () 
   const end = run('fd 10 vége').error;
   assert.equal(end?.code, 'endWithoutTo');
   assert.deepEqual([end.params.name, end.col], ['vége', 7]);
-  assert.equal(end.message, 'vége only works at the end of a procedure definition.');
+  assert.equal(end.message, '“vége” only works at the end of a procedure definition.');
   assert.equal(run('to t fd 1 end end').error?.code, 'endWithoutTo');
 });
 
 test('every procedure error has an English message', () => {
   const cases = [
-    ['to', 'noProcedureName', 'to needs the name of the new procedure right after it.'],
-    ['to fd end', 'primitiveRedefined', "fd is already a command I know, so you can't teach it again."],
-    ['to t end to t end', 'alreadyDefined', 'You already taught me t. Give the new one another name.'],
-    ['repeat 1 [to t end]', 'toInsideList', "to can't be inside [ ]: define a procedure on its own."],
-    ['end', 'endWithoutTo', 'end only works at the end of a procedure definition.'],
-    ['stop', 'notInProcedure', 'stop only works inside a procedure.'],
+    ['to', 'noProcedureName', 'Put the new procedure name right after “to”, on the same line.'],
+    ['to fd end', 'primitiveRedefined', '“fd” is already a command I know, so you can’t teach it again.'],
+    ['to t end to t end', 'alreadyDefined', 'A procedure already has the name “t”. Give the new one a different name.'],
+    ['repeat 1 [to t end]', 'toInsideList', '“to” can’t be inside [ ]: define a procedure on its own.'],
+    ['end', 'endWithoutTo', '“end” only works at the end of a procedure definition.'],
+    ['stop', 'notInProcedure', '“stop” only works inside a procedure.'],
   ];
   for (const [source, code, message] of cases) {
     const { error } = run(source);

@@ -225,6 +225,15 @@ body {
   overflow-wrap: anywhere;
 }
 
+/* An error with a line selects that line in the editor when clicked. */
+.status[tabindex] {
+  cursor: pointer;
+}
+
+.status[tabindex]:hover {
+  text-decoration: underline;
+}
+
 .status.error {
   color: var(--error);
   background: var(--error-bg);

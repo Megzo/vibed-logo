@@ -69,6 +69,9 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
       setAttribute(name, value) {
         this.attrs[name] = String(value);
       },
+      removeAttribute(name) {
+        delete this.attrs[name];
+      },
       addEventListener(type, listener) {
         (this.listeners[type] ??= []).push(listener);
       },
@@ -100,7 +103,20 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
   const byId = Object.fromEntries(wired.filter((el) => 'id' in el.attrs).map((el) => [el.attrs.id, el]));
 
   const classes = new Set();
-  if (byId.editor) byId.editor.value = editorText;
+  if (byId.editor) {
+    Object.assign(byId.editor, {
+      value: editorText,
+      selectionStart: 0,
+      selectionEnd: 0,
+      setSelectionRange(start, end) {
+        this.selectionStart = start;
+        this.selectionEnd = end;
+      },
+      focus() {
+        document.activeElement = this;
+      },
+    });
+  }
   if (byId.canvas) fakeCanvas(byId.canvas, { width, height }, calls);
   if (byId.status) {
     byId.status.textContent = 'Írj egy programot!';
@@ -318,13 +334,70 @@ test('an error is shown in the status line with its line number, and cleared by 
   init(page.document, page.window);
   page.editor.value = 'fd 10\nfoo 5';
   page.run.dispatch('click');
-  assert.equal(page.status.textContent, "2. sor: I don't know how to foo.");
+  assert.equal(page.status.textContent, '2. sor: Nem ismerem ezt a parancsot: „foo”.');
   assert.equal(page.status.classList.contains('error'), true);
 
   page.editor.value = 'fd 10';
   page.run.dispatch('click');
   assert.equal(page.status.textContent, 'Kész.');
   assert.equal(page.status.classList.contains('error'), false);
+});
+
+test('clicking an error, or Enter on it, selects its line in the editor', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const selected = () => page.editor.value.slice(page.editor.selectionStart, page.editor.selectionEnd);
+  // Lines end with LF, CRLF or CR, as the lexer counts them.
+  for (const program of ['fd 10\nfoo 5\nfd 20', 'fd 10\r\nfoo 5\r\nfd 20', 'fd 10\rfoo 5\rfd 20', 'fd 10\n\nfd [1']) {
+    page.editor.value = program;
+    page.run.dispatch('click');
+    assert.equal(page.status.classList.contains('error'), true, program);
+    assert.equal(page.status.getAttribute('tabindex'), '0', 'the error can be reached with the keyboard');
+    assert.equal(page.status.getAttribute('title'), strings.hu.selectErrorHint);
+    page.document.activeElement = null;
+    page.status.dispatch('click');
+    assert.equal(page.document.activeElement, page.editor, program);
+    assert.equal(selected(), program.endsWith('[1') ? 'fd [1' : 'foo 5', JSON.stringify(program));
+  }
+  // The last line, and Enter on the status line.
+  page.editor.value = 'fd 10\nfd 20\nbar';
+  page.run.dispatch('click');
+  page.editor.setSelectionRange(0, 0);
+  page.status.dispatch('keydown', { key: 'Enter', ctrlKey: false, metaKey: false });
+  assert.equal(selected(), 'bar');
+
+  // A message without a line selects nothing and is not offered as a link.
+  page.editor.value = 'fd 10';
+  page.run.dispatch('click');
+  assert.equal(page.status.textContent, 'Kész.');
+  assert.equal(page.status.getAttribute('tabindex'), null);
+  assert.equal(page.status.getAttribute('title'), null);
+  page.editor.setSelectionRange(1, 1);
+  page.status.dispatch('click');
+  assert.deepEqual([page.editor.selectionStart, page.editor.selectionEnd], [1, 1]);
+});
+
+test('after an edit, the error of the last run no longer selects a line', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page.editor.value = 'fd 10\nfoo 5';
+  page.run.dispatch('click');
+  assert.equal(page.status.getAttribute('tabindex'), '0');
+  // A line inserted above the mistake: line 2 is now another one.
+  page.editor.value = 'rt 90\nfd 10\nfoo 5';
+  page.editor.dispatch('input');
+  assert.equal(page.status.textContent, '2. sor: Nem ismerem ezt a parancsot: „foo”.', 'the message stays');
+  assert.equal(page.status.classList.contains('error'), true);
+  assert.equal(page.status.getAttribute('tabindex'), null);
+  assert.equal(page.status.getAttribute('title'), null);
+  page.editor.setSelectionRange(1, 1);
+  page.status.dispatch('click');
+  page.status.dispatch('keydown', { key: 'Enter', ctrlKey: false, metaKey: false });
+  assert.deepEqual([page.editor.selectionStart, page.editor.selectionEnd], [1, 1]);
+  // The next Run makes the new error clickable again.
+  page.run.dispatch('click');
+  page.status.dispatch('click');
+  assert.equal(page.editor.value.slice(page.editor.selectionStart, page.editor.selectionEnd), 'foo 5');
 });
 
 test('the output panel under the editor shows the lines printed by the last run', () => {
@@ -393,7 +466,7 @@ test('a program that prints too much shows the lines kept and the tooMuchOutput 
   page.editor.value = `make "w "${word} repeat 900000 [print :w]`;
   page.run.dispatch('click');
   assert.equal(page.status.classList.contains('error'), true);
-  assert.equal(page.status.textContent.endsWith('This program prints too much, so I stopped it.'), true);
+  assert.equal(page.status.textContent.endsWith('Ez a program túl sokat ír ki, ezért leállítottam.'), true);
   const lines = page.output.textContent.split('\n');
   assert.ok(lines.length > 1000, 'the lines printed before the error are shown');
   assert.ok(lines.every((line) => line === word));
@@ -933,10 +1006,10 @@ test('the status line says its message again in the new language', () => {
 
   page.editor.value = 'fd 10\nfoo 5';
   page.run.dispatch('click');
-  assert.equal(page.status.textContent, "Line 2: I don't know how to foo.");
+  assert.equal(page.status.textContent, 'Line 2: I don’t know the command “foo”.');
   assert.equal(page.status.classList.contains('error'), true);
   switchButton(page, 'hu').dispatch('click');
-  assert.equal(page.status.textContent, "2. sor: I don't know how to foo.");
+  assert.equal(page.status.textContent, '2. sor: Nem ismerem ezt a parancsot: „foo”.');
   assert.equal(page.status.classList.contains('error'), true);
 });
 

@@ -44,7 +44,7 @@
 // its input variables, and `body`, its parsed instructions; it outputs nothing (`output` is
 // later work). Its name is matched through foldName(), and may not be a primitive's.
 
-import { foldName, lookup } from './commands.js';
+import { closestName, commands, foldName, lookup, nameLanguage } from './commands.js';
 import { LogoError } from './errors.js';
 
 function nodeText(node) {
@@ -126,8 +126,12 @@ function readDefinition(tokens, at) {
     const unclosed = tokens[open.at(-1)];
     if (hidesEnd) throw new LogoError('unmatchedBracket', { bracket: '[' }, unclosed.line, unclosed.col);
   }
-  throw new LogoError('missingEnd', { name: nameToken.value }, to.line, to.col);
+  throw new LogoError('missingEnd', { name: nameToken.value, closer: closerOf(to) }, to.line, to.col);
 }
+
+// The word that ends a definition, in the language of the `to` that started it.
+const endCommand = commands.find((command) => command.id === 'end');
+const closerOf = (to) => endCommand.names[nameLanguage(to.value) ?? 'en'][0];
 
 // The procedure a definition makes, without its body yet.
 function makeProcedure({ nameToken, inputs }) {
@@ -222,7 +226,11 @@ export function parse(tokens) {
 
   function lookupCommand(token) {
     const command = find(token.value);
-    if (!command) throw new LogoError('unknownCommand', { name: token.value }, token.line, token.col);
+    if (!command) {
+      // While counting, an unknown word is a reporter with no inputs, so the rest is read.
+      if (counts) return unknownCommand;
+      throw new LogoError('unknownCommand', { name: token.value }, token.line, token.col);
+    }
     // A `to` or `end` left here is not one that starts or ends a definition.
     if (command.id === 'to') throw new LogoError('toInsideList', { name: token.value }, token.line, token.col);
     if (command.id === 'end') throw new LogoError('endWithoutTo', { name: token.value }, token.line, token.col);
@@ -231,6 +239,8 @@ export function parse(tokens) {
 
   function parseCall(command) {
     const token = items[pos++];
+    const language = counts && nameLanguage(token.value);
+    if (language) counts[language]++;
     const args = command.inputs.map((input) => {
       if (atEnd()) {
         throw new LogoError('notEnoughInputs', { name: token.value }, token.line, token.col);
@@ -392,6 +402,7 @@ export function parse(tokens) {
     // A number, a list or a reporter's value would be thrown away: an instruction must
     // do something, at the top level and in an instruction list alike.
     const value = parseExpression();
+    if (counts) return value;
     throw new LogoError('noCommand', { value: nodeText(value) }, token.line, token.col);
   }
 
@@ -401,16 +412,58 @@ export function parse(tokens) {
     return instructions;
   }
 
-  // The stretches of instructions, each on its own, and the body of each definition.
-  const program = [];
-  for (const part of parts) {
+  // The instructions of a part: a stretch between definitions, or a definition's body.
+  function parsePart(part) {
     items = part.to ? tokens.slice(part.bodyStart, part.end) : tokens.slice(part.start, part.end);
     pos = 0;
-    const instructions = parseInstructions();
-    if (part.to) part.procedure.body = instructions;
-    // Appended one by one: spreading a huge array into push() goes over the engine's
-    // limit on the number of arguments.
-    else for (const instruction of instructions) program.push(instruction);
+    depth = 0;
+    return parseInstructions();
+  }
+
+  // How many primitive names of each language the program calls, while they are counted
+  // (null when not): only the calls the parser reads, at the top level, in instruction
+  // lists and procedure bodies, and as inputs, not the words of a data list or quoted words.
+  let counts = null;
+  const unknownCommand = { id: null, inputs: [], outputs: true };
+
+  // The language whose primitive names the program calls more often, 'en' or 'hu', or null
+  // if it calls as many of each (none at all, too). A name of both languages counts for
+  // none. The whole program is read again, counting: an unknown command is read as a value,
+  // an instruction that is only a value is let be, and a part with another mistake counts
+  // up to that mistake.
+  function programLanguage() {
+    counts = { en: 0, hu: 0 };
+    for (const part of parts) {
+      try {
+        parsePart(part);
+      } catch (error) {
+        if (!(error instanceof LogoError)) throw error;
+      }
+    }
+    const { en, hu } = counts;
+    counts = null;
+    if (en === hu) return null;
+    return en > hu ? 'en' : 'hu';
+  }
+
+  // The stretches of instructions, each on its own, and the body of each definition.
+  const program = [];
+  try {
+    for (const part of parts) {
+      const instructions = parsePart(part);
+      if (part.to) part.procedure.body = instructions;
+      // Appended one by one: spreading a huge array into push() goes over the engine's
+      // limit on the number of arguments.
+      else for (const instruction of instructions) program.push(instruction);
+    }
+  } catch (error) {
+    if (error.code !== 'unknownCommand') throw error;
+    // The closest name the program could have meant, if one is close enough.
+    const { name } = error.params;
+    const procedureNames = [...procedures.values()].map((procedure) => procedure.name);
+    const suggestion = closestName(name, procedureNames, programLanguage());
+    if (!suggestion) throw error;
+    throw new LogoError('unknownCommand', { name, suggestion }, error.line, error.col);
   }
   return program;
 }

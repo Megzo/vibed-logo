@@ -105,13 +105,13 @@ test('empty parentheses miss a value, and a second value inside them is one too 
   const empty = run('fd 10\nprint ()');
   assert.equal(empty.error.code, 'emptyParentheses');
   assert.deepEqual([empty.error.line, empty.error.col], [2, 7]);
-  assert.equal(empty.error.message, 'There is nothing inside these ( ), but I need a value there.');
+  assert.equal(empty.error.message, 'These parentheses ( ) are empty. Put something between them.');
   assert.deepEqual(empty.segments, []);
   assert.equal(run('fd (( ))').error.code, 'emptyParentheses');
   const extra = run('print (2 3)');
   assert.equal(extra.error.code, 'tooMuchInParentheses');
   assert.deepEqual([extra.error.line, extra.error.col], [1, 10]);
-  assert.equal(extra.error.message, 'There is too much inside these ( ): only one value fits.');
+  assert.equal(extra.error.message, 'Use just one command or one value inside these parentheses.');
   const instruction = run('make "x 1 (print 1 :x)').error;
   assert.deepEqual([instruction.code, instruction.col], ['tooMuchInParentheses', 20]);
   const list = run('print (1 + 2 [a (b])').error;
@@ -142,7 +142,7 @@ test('division by zero is a divideByZero error at the /, keeping what was drawn 
   const result = run('fd 10\nprint 1 / 0');
   assert.equal(result.error.code, 'divideByZero');
   assert.deepEqual([result.error.line, result.error.col], [2, 9]);
-  assert.equal(result.error.message, "I can't divide by zero.");
+  assert.equal(result.error.message, 'I can’t divide by zero.');
   assert.equal(result.segments.length, 1);
   assert.equal(run('print 0 / 0').error.code, 'divideByZero');
   assert.equal(run('print 1 / (2 - 2)').error.code, 'divideByZero');
@@ -169,7 +169,7 @@ test('reading a variable that has no value is unsetVariable at its line, after w
   assert.equal(result.error.code, 'unsetVariable');
   assert.equal(result.error.params.name, 'nothing');
   assert.deepEqual([result.error.line, result.error.col], [2, 4]);
-  assert.equal(result.error.message, 'The variable :nothing has no value yet.');
+  assert.equal(result.error.message, 'The variable “:nothing” has no value yet.');
   assert.equal(result.segments.length, 1);
 });
 
@@ -229,7 +229,7 @@ test('print and make take a number or a word, not a list', () => {
     assert.equal(error.code, 'wrongInputType', source);
     assert.equal(error.params.expected, 'numberOrWord', source);
   }
-  assert.equal(run('print [a b]').error.message, 'print needs a number or word as input, but got [a b].');
+  assert.equal(run('print [a b]').error.message, '“print” needs a number or a word here. You entered “[a b]”.');
   assert.equal(run('make 5 5').error.code, 'wrongInputType');
 });
 

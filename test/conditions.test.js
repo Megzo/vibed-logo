@@ -142,7 +142,7 @@ test('a condition that is not true or false is a notABoolean error with the name
     assert.equal(result.error?.code, 'notABoolean', source);
     assert.equal(result.error.params.name, name, source);
     assert.equal(result.error.params.value, value, source);
-    assert.equal(result.error.message, `${name} needs true or false as input, but got ${value}.`);
+    assert.equal(result.error.message, `“${name}” needs a true or false condition. Try “"true” or “"false”. You entered “${value}”.`);
     // At the condition, like any input of the wrong type.
     assert.equal(result.error.col, 'fd 1 '.length + name.length + 2, source);
     // A runtime error: what was drawn before it stays.
@@ -229,7 +229,7 @@ test('random needs a whole number bigger than 0, named as written', () => {
     const { error } = run(source);
     assert.equal(error?.code, 'notPositiveWhole', source);
     assert.equal(error.params.name, source.split(' ')[1], source);
-    assert.equal(error.message, `${error.params.name} needs a whole number bigger than 0, but got ${value}.`);
+    assert.equal(error.message, `“${error.params.name}” needs a whole number bigger than 0, but got “${value}”.`);
     assert.deepEqual([error.line, error.col], [1, 7], source);
   }
   assert.equal(run('print random "ten').error.code, 'wrongInputType');
@@ -298,7 +298,7 @@ test('reporters nested in each other more than 100 deep are tooDeep at the one t
     assert.equal(error?.code, 'tooDeep', String(count));
     assert.deepEqual([error.line, error.col], [2, 'print '.length + 100 * 'random '.length + 1], String(count));
     assert.equal(error.params.name, 'random');
-    assert.equal(error.message, 'There are too many commands inside the inputs of each other here.');
+    assert.equal(error.message, 'Too many commands are nested inside one another. Try splitting this into smaller steps.');
   }
   // Parentheses count towards the same limit.
   assert.equal(run(`print ${'(random '.repeat(50)}1${')'.repeat(50)}`).error?.code, 'notPositiveWhole');

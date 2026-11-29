@@ -3,9 +3,9 @@
 
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { commands } from '../src/commands.js';
-import { defaultLanguage, errorMessage, languages, strings, translate } from '../src/i18n.js';
+import { defaultLanguage, errorKey, errorKeys, errorMessage, languages, strings, translate } from '../src/i18n.js';
 import { run } from '../src/interpreter.js';
 
 test('the UI languages are Hungarian and English, Hungarian by default', () => {
@@ -32,17 +32,198 @@ test('translate() fills in the parameters of a string', () => {
   assert.equal(translate('en', 'done'), 'Done.');
 });
 
-test('errorMessage() says an unknown colour in the UI language and falls back to the English message', () => {
+test('errorMessage() says an unknown colour in the UI language, listing the colours of that language', () => {
   const { error } = run('setpc "nocolor');
   assert.equal(
     errorMessage('hu', error),
-    'Nem ismerem ezt a színt: "nocolor". Ezeket a színeket ismerem: ' +
+    'Nem ismerem ezt a színt: „nocolor”. Ezeket a színeket ismerem: ' +
       'fekete, fehér, szürke, piros, narancssárga, sárga, zöld, türkiz, világoskék, kék, lila, rózsaszín, barna.',
   );
   assert.equal(errorMessage('en', error), error.message);
-  assert.match(error.message, /^I don't know the colour "nocolor"\. I know these colours: black, white, grey, red, /);
+  assert.match(error.message, /^I don’t know the colour “nocolor”\. I know these colours: black, white, grey, red, /);
   const other = run('foo').error;
-  for (const lang of languages) assert.equal(errorMessage(lang, other), other.message);
+  assert.equal(errorMessage('en', other), other.message);
+  assert.notEqual(errorMessage('hu', other), other.message);
+});
+
+// Every error code thrown anywhere in src/: each `new LogoError('code'`, and each
+// `code: 'code'` of a table saying which code an input type's mistake is.
+function thrownCodes() {
+  const codes = new Set();
+  for (const file of readdirSync(new URL('../src/', import.meta.url))) {
+    if (!file.endsWith('.js')) continue;
+    const source = readFileSync(new URL(`../src/${file}`, import.meta.url), 'utf8');
+    for (const [, code] of source.matchAll(/new LogoError\(\s*'(\w+)'/g)) codes.add(code);
+    for (const [, code] of source.matchAll(/\bcode: '(\w+)'/g)) codes.add(code);
+  }
+  return codes;
+}
+
+test('every error code thrown in src/ has a message in both languages, and no message is left over', () => {
+  const codes = thrownCodes();
+  assert.ok(codes.size >= 25, `found the codes: ${[...codes].join(', ')}`);
+  const used = new Set();
+  for (const code of codes) {
+    const keys = errorKeys(code);
+    assert.ok(keys.length > 0, code);
+    for (const key of keys) {
+      used.add(key);
+      for (const lang of languages) assert.ok(key in strings[lang], `${lang}.${key} says ${code}`);
+    }
+  }
+  for (const key of Object.keys(strings.en)) {
+    if (/^error[A-Z]/.test(key) && key !== 'errorAt') assert.ok(used.has(key), `${key} belongs to a thrown code`);
+  }
+});
+
+// The quote marks of each language, around every word or value filled into a message.
+const quotes = { hu: ['„', '”'], en: ['“', '”'] };
+
+// A program making each error code, in each of its variants, the params its message must
+// say in both languages, each in full and in quote marks, as the program wrote them, and
+// any other `text` it must contain. The names and values are ones the words of no message
+// contain, so a message that drops a param fails.
+const errorCases = [
+  ['fd @', 'unexpectedChar', ['@']],
+  ['zzfoo 5', 'unknownCommand', ['zzfoo']],
+  ['tanuld négyzetke vége\nnégyzetkee 10', 'unknownCommand', ['négyzetkee', 'négyzetke']],
+  ['ElőRe', 'notEnoughInputs', ['ElőRe']],
+  ['12345', 'noCommand', ['12345']],
+  ['tanuld zzname vége\nelőre zzname', 'notAReporter', ['zzname']],
+  ['HÁTRA [zzitem]', 'wrongInputType', ['HÁTRA', '[zzitem]']],
+  ['tsz 12345', 'wrongInputType', ['tsz', '12345']],
+  ['kiír [zz yy]', 'wrongInputType', ['kiír', '[zz yy]']],
+  ['print "zzword + 1', 'wrongInputType', ['+', '"zzword']],
+  ['fd 1' + '0'.repeat(400), 'numberTooBig', []],
+  ['tollvastagság -12345', 'notPositive', ['tollvastagság', '-12345']],
+  ['setpc "zzcolor', 'unknownColor', ['zzcolor']],
+  ['ism 4 12345', 'notAList', ['ism', '12345']],
+  ['fd IsmSzám', 'notInRepeat', ['IsmSzám']],
+  ['repeat 100 [fd 1]', 'tooLong', [], { options: { maxSteps: 10 } }],
+  ['print 1', 'tooMuchOutput', [], { options: { maxOutput: 0 } }],
+  [`print ${'('.repeat(101)}1${')'.repeat(101)}`, 'tooDeep', [], { text: ['( )'] }],
+  [`fd ${'['.repeat(101)}`, 'tooDeep', [], { text: ['[ ]'] }],
+  [`print ${'random '.repeat(101)}1`, 'tooDeep', []],
+  ['to f\nf\nend\nf', 'tooDeep', []],
+  ['fd [1', 'unmatchedBracket', [], { text: ['[', ']'] }],
+  ['fd 1]', 'unmatchedBracket', [], { text: [']', '['] }],
+  ['print (1', 'unmatchedBracket', [], { text: ['(', ')'] }],
+  ['print 1)', 'unmatchedBracket', [], { text: [')', '('] }],
+  ['print ()', 'emptyParentheses', [], { text: ['( )'] }],
+  ['print (2 3)', 'tooMuchInParentheses', []],
+  ['print :zzvar', 'unsetVariable', [':zzvar']],
+  ['print 1 / 0', 'divideByZero', []],
+  ['tanuld négyzetke e 10', 'missingEnd', ['négyzetke', 'vége']],
+  ['to zzsquare fd 10', 'missingEnd', ['zzsquare', 'end']],
+  ['TaNuLd', 'noProcedureName', ['TaNuLd']],
+  ['to ElŐrE end', 'primitiveRedefined', ['ElŐrE']],
+  ['tanuld négyzetke vége tanuld négyzetke vége', 'alreadyDefined', ['négyzetke']],
+  ['repeat 1 [TaNuLd zzproc end]', 'toInsideList', ['TaNuLd'], { text: ['[ ]'] }],
+  ['VéGe', 'endWithoutTo', ['VéGe']],
+  ['ÁllJ', 'notInProcedure', ['ÁllJ']],
+  ['HA 12345 [fd 10]', 'notABoolean', ['HA', '12345']],
+  ['fd VéLeTlEn -12345', 'notPositiveWhole', ['VéLeTlEn', '-12345']],
+];
+
+test('errorMessage() says every error in both languages, with its params filled in', () => {
+  const said = new Set();
+  for (const [source, code, params, { options, text = [] } = {}] of errorCases) {
+    const label = source.slice(0, 30);
+    const { error } = run(source, options);
+    assert.equal(error?.code, code, label);
+    said.add(errorKey(error));
+    const messages = languages.map((lang) => errorMessage(lang, error));
+    assert.notEqual(messages[0], messages[1], `${label}: the languages differ`);
+    for (const [index, lang] of languages.entries()) {
+      const message = messages[index];
+      const [open, close] = quotes[lang];
+      assert.doesNotMatch(message, /\{\w+\}|undefined|null|\[object/, label);
+      for (const param of params) {
+        assert.ok(message.includes(`${open}${param}${close}`), `${label}: ${message} says ${open}${param}${close}`);
+      }
+      for (const part of text) assert.ok(message.includes(part), `${label}: ${message} says ${part}`);
+    }
+    assert.equal(errorMessage('en', error), error.message, `${label}: the English message is the error's message`);
+  }
+  // Each code and each of its variants is said by one of the cases.
+  const all = [...thrownCodes()].flatMap(errorKeys).sort();
+  assert.deepEqual([...said].sort(), all);
+});
+
+test('every word or value filled into an error message is directly in the quote marks of its language', () => {
+  // The documented exceptions: a variable is quoted with its colon, as the program writes
+  // it, and the colour names are a list, not one word.
+  const prefixes = { 'errorUnsetVariable {name}': ':' };
+  const unquoted = new Set(['errorUnknownColor {colors}']);
+  let checked = 0;
+  for (const lang of languages) {
+    const [open, close] = quotes[lang];
+    for (const [key, message] of Object.entries(strings[lang])) {
+      if (!/^error[A-Z]/.test(key) || key === 'errorAt') continue;
+      for (const { 0: placeholder, index } of message.matchAll(/\{\w+\}/g)) {
+        const label = `${key} ${placeholder}`;
+        if (unquoted.has(label)) continue;
+        const before = open + (prefixes[label] ?? '');
+        const end = index + placeholder.length;
+        assert.equal(message.slice(index - before.length, index), before, `${lang}.${label}: ${message}`);
+        assert.equal(message.slice(end, end + close.length), close, `${lang}.${label}: ${message}`);
+        checked += 1;
+      }
+    }
+  }
+  assert.ok(checked >= 50, `checked ${checked} placeholders`);
+});
+
+test('errorMessage() says an error in the UI language', () => {
+  assert.equal(errorMessage('hu', run('foo').error), 'Nem ismerem ezt a parancsot: „foo”.');
+  assert.equal(errorMessage('en', run('foo').error), 'I don’t know the command “foo”.');
+  assert.equal(errorMessage('hu', run('fdd 10').error), 'Nem ismerem ezt a parancsot: „fdd”. Erre gondoltál: „fd”?');
+  assert.equal(errorMessage('en', run('fdd 10').error), 'I don’t know the command “fdd”. Did you mean “fd”?');
+  assert.equal(errorMessage('hu', run('fd [1]').error), 'Számot vártam itt („fd”), de „[1]” került ide.');
+  assert.equal(errorMessage('hu', run('print "a + 1').error), 'Számot vártam itt („+”), de „"a” került ide.');
+  assert.equal(errorMessage('en', run('print "a + 1').error), '“+” needs a number here. You entered “"a”.');
+  assert.equal(errorMessage('hu', run('kiír 1 +').error), 'Ehhez még nem adtál meg minden adatot: „+”.');
+  assert.equal(errorMessage('en', run('print 1 +').error), '“+” needs more input.');
+  const nested = run(`print ${'random '.repeat(101)}1`).error;
+  assert.equal(errorMessage('hu', nested), 'Túl sok parancsot írtál egymásba. Próbáld kisebb lépésekre bontani!');
+  const recursion = run('tanuld f\nf\nvége\nf').error;
+  assert.equal(
+    errorMessage('hu', recursion),
+    'Leállítottam a programot, mert túl sok utasítás futott egymásba ágyazva. ' +
+      'Nézd meg a [ ] közötti részeket, és azt, hogy valamelyik eljárás újra és újra meghívja-e önmagát!',
+  );
+  const crowded = run('(print 1 print 2)').error;
+  assert.equal(errorMessage('hu', crowded), 'A zárójelek közé csak egy parancsot vagy egy értéket írhatsz.');
+  assert.equal(errorMessage('en', crowded), 'Use just one command or one value inside these parentheses.');
+  const reporter = run('tanuld négyzetke vége\nelőre négyzetke').error;
+  assert.equal(
+    errorMessage('hu', reporter),
+    'Az itt megadott „négyzetke” utasítás nem ad vissza értéket, ezért nem állhat itt.',
+  );
+  assert.equal(errorMessage('en', reporter), 'The instruction “négyzetke” doesn’t give back a value, so it can’t go here.');
+  const twice = run('tanuld négyzetke vége\ntanuld négyzetke vége').error;
+  assert.equal(errorMessage('hu', twice), 'Ezen a néven („négyzetke”) már van eljárás. Adj az újnak másik nevet!');
+  assert.equal(errorMessage('en', twice), 'A procedure already has the name “négyzetke”. Give the new one a different name.');
+  const condition = run('ha 5 [e 10]').error;
+  assert.equal(
+    errorMessage('hu', condition),
+    '„ha” igaz vagy hamis értéket vár. Próbáld így: „"true” vagy „"false”. Ezt adtad meg: „5”.',
+  );
+  assert.equal(
+    errorMessage('en', condition),
+    '“ha” needs a true or false condition. Try “"true” or “"false”. You entered “5”.',
+  );
+  assert.equal(errorMessage('hu', run('kiír [a b]').error), 'Számot vagy szót vártam itt („kiír”), de „[a b]” került ide.');
+  assert.equal(errorMessage('hu', run('tsz 5').error), 'Szót vártam itt („tsz”), de „5” került ide.');
+  // The closing word is said in the language the definition was started in.
+  const unended = run('tanuld négyzet e 10').error;
+  assert.equal(errorMessage('hu', unended), 'Írd az eljárás („négyzet”) végére ezt a szót: „vége”.');
+  assert.equal(errorMessage('en', unended), 'Add “vége” at the end of the procedure “négyzet”.');
+  assert.equal(errorMessage('hu', run('TO square fd 10').error), 'Írd az eljárás („square”) végére ezt a szót: „end”.');
+  const unnamed = run('tanuld\nnégyzet').error;
+  assert.equal(errorMessage('hu', unnamed), 'Írd az új eljárás nevét ugyanabba a sorba, rögtön ez után: „tanuld”.');
+  assert.equal(errorMessage('en', unnamed), 'Put the new procedure name right after “tanuld”, on the same line.');
+  assert.equal(errorMessage('hu', run('fd [1').error), 'Ezt a [ jelet nem zárja be egy ].');
 });
 
 // Equivalent programs, each written once with the English and once with the Hungarian

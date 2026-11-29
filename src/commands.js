@@ -410,3 +410,82 @@ const colorNames = () => ({
 export function lookup(name) {
   return byName.get(foldName(name)) ?? null;
 }
+
+// Every name of every primitive, as the table writes it, with its folded code points and
+// the languages it is a name in.
+const spelled = (name, languages = []) => ({ name, chars: [...foldName(name)], languages });
+const primitiveNames = commands.flatMap((command) => {
+  const all = [...new Set([...command.names.en, ...command.names.hu])];
+  return all.map((name) => spelled(name, ['en', 'hu'].filter((lang) => command.names[lang].includes(name))));
+});
+const languagesByName = new Map(primitiveNames.map(({ chars, languages }) => [chars.join(''), languages]));
+
+// The language a word is a primitive's name in, 'en' or 'hu', or null if it is no
+// primitive's name or one in both languages.
+export function nameLanguage(word) {
+  const languages = languagesByName.get(foldName(word));
+  return languages?.length === 1 ? languages[0] : null;
+}
+
+// How many mistakes turn the code points `a` into `b`, if at most `limit`, else limit + 1: a
+// letter added, dropped, changed, or two neighbours swapped each count one (optimal string
+// alignment distance). Only the cells within `limit` of the diagonal can be that close, so
+// each row computes just those, and a row with none that close ends the search: the time
+// grows with the length times the limit, not the product of the lengths.
+function distance(a, b, limit) {
+  const n = a.length;
+  const m = b.length;
+  if (Math.abs(n - m) > limit) return limit + 1;
+  const far = limit + 1;
+  // Rows i - 2, i - 1 and i of the table, reused; a cell outside the band is `far`.
+  let before = new Array(m + 1).fill(far);
+  let previous = new Array(m + 1).fill(far);
+  let row = new Array(m + 1).fill(far);
+  for (let j = 0; j <= Math.min(m, limit); j++) previous[j] = j;
+  for (let i = 1; i <= n; i++) {
+    const low = Math.max(1, i - limit);
+    const high = Math.min(m, i + limit);
+    row[low - 1] = low === 1 ? i : far;
+    if (high < m) row[high + 1] = far;
+    let best = row[low - 1];
+    for (let j = low; j <= high; j++) {
+      let d = Math.min(previous[j] + 1, row[j - 1] + 1, previous[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d = Math.min(d, before[j - 2] + 1);
+      row[j] = Math.min(d, far);
+      if (row[j] < best) best = row[j];
+    }
+    if (best > limit) return far;
+    [before, previous, row] = [previous, row, before];
+  }
+  return Math.min(previous[m], far);
+}
+
+// The primitive or procedure name closest to an unknown `name`, as it is written in the
+// table or the definition, or null if none is close enough: a word of 3 to 5 letters may
+// have one mistake, a longer one two, a shorter one none. Names are compared folded, so an
+// accent or case variant is never a mistake. Every name of both languages is a candidate.
+// Of equally close names, primitives come before procedures and the first in the table
+// wins, but only among names of one language: when the closest primitive names are in
+// both, those of `language` (the one the program uses, or null) are kept, and with no
+// `language` to choose there is no suggestion.
+export function closestName(name, procedureNames = [], language = null) {
+  const chars = [...foldName(name)];
+  const allowed = chars.length < 3 ? 0 : chars.length <= 5 ? 1 : 2;
+  let closest = [];
+  let bestDistance = allowed;
+  for (const candidate of [...primitiveNames, ...[...procedureNames].map((name) => spelled(name))]) {
+    if (Math.abs(candidate.chars.length - chars.length) > bestDistance) continue;
+    const d = distance(chars, candidate.chars, bestDistance);
+    if (d > bestDistance) continue;
+    if (d < bestDistance) closest = [];
+    bestDistance = d;
+    closest.push(candidate);
+  }
+  const primitives = closest.filter((candidate) => candidate.languages.length > 0);
+  if (primitives.length === 0) return closest[0]?.name ?? null;
+  const inLanguage = primitives.filter((candidate) => candidate.languages.includes(language));
+  const kept = inLanguage.length > 0 ? inLanguage : primitives;
+  // One language all the kept names are in, or none.
+  const shared = ['en', 'hu'].find((lang) => kept.every((candidate) => candidate.languages.includes(lang)));
+  return shared ? kept[0].name : null;
+}
