@@ -16,9 +16,11 @@ import {
   loadProgram,
   logoFileName,
   programFromFile,
+  programKey,
   readItem,
   writeItem,
 } from './storage.js';
+import { canShare, maxLinkLength, programFromLink, shareLink } from './share.js';
 
 // Where the UI language choice is kept in localStorage.
 const languageKey = 'vibedLogo.language';
@@ -43,6 +45,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   const openButton = document.getElementById('open');
   const saveButton = document.getElementById('save');
   const fileInput = document.getElementById('open-file');
+  const shareButton = document.getElementById('share');
 
   // localStorage may be missing or refuse access (private mode, blocked storage): then the
   // language choice and the program last until the reload. Reading the property may throw
@@ -181,6 +184,20 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
     window.setTimeout(() => window.URL.revokeObjectURL(url), downloadKeep);
   });
 
+  // Whether replacing the editor's program by `incoming` (from Open or a shared link) may
+  // lose work: the program in the editor, or the one saved in localStorage (a draft a shared
+  // program hides until it is edited), is worth keeping and kept nowhere else. A program is
+  // not when it is empty, a welcome example, the same as `incoming`, or the program of the
+  // last file opened as the editor holds it (`opened`); a shared program is never in a file.
+  const lf = (program) => program.replace(/\r\n?/g, '\n');
+  const mayLose = (program, incoming) =>
+    typeof program === 'string' &&
+    program.trim() !== '' &&
+    !languages.some((lang) => program === commands[0].example[lang]) &&
+    lf(program) !== lf(incoming) &&
+    lf(program) !== opened;
+  const losesWork = (incoming) => mayLose(editor.value, incoming) || mayLose(readItem(storage, programKey), incoming);
+
   // Open asks for a file; a .logo or .txt file replaces the program in the editor and is
   // saved at once. Another kind of file, one that cannot be read, or one that is not text in
   // UTF-8 (or UTF-16 with a byte order mark) changes nothing; so does a file whose reading
@@ -214,21 +231,87 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
       showStatus(() => text('openNotText', { name }), true, null);
       return;
     }
-    // The program in the editor, and its only copy in localStorage, would be lost: unless it
-    // is empty, the welcome example or the file last opened, the child says whether to open
-    // the file.
-    const draft = editor.value;
-    const kept = draft.trim() === '' || draft === opened || languages.some((lang) => draft === commands[0].example[lang]);
-    if (!kept && !window.confirm(text('openReplace', { name }))) return;
+    // Open saves the file's program at once, so the editor's program and the saved one would
+    // both be lost: the child says whether to open the file over either. No keeps both. A
+    // typing save still waiting is stored first, so the saved program is the editor's when
+    // it is a draft of it; one that differs (hidden behind a shared program, or behind a
+    // program the browser put back in the editor) is named in the question.
+    saver.flush();
+    const saved = readItem(storage, programKey);
+    const hidden = typeof saved === 'string' && lf(saved) !== lf(editor.value) && mayLose(saved, program);
+    const question = hidden ? 'openReplaceStored' : 'openReplace';
+    if (losesWork(program) && !window.confirm(text(question, { name }))) return;
     editor.value = program;
     opened = editor.value;
     fileName = baseName(name);
     showStatus(() => text('opened', { name }), false, null);
-    // Saved at once, as the editor holds it: this replaces a typing save still waiting, so
-    // the old program never overwrites it. A failing save then says so instead.
+    // Saved at once, as the editor holds it, after the typing save stored above, so the old
+    // program never overwrites it. A failing save then says so instead.
     saver.save(editor.value);
     saver.flush();
   });
+  // Share copies a link to this page, wherever it is served, with the program in its
+  // fragment. A link longer than maxLinkLength is not made: such a program is better sent as
+  // a file. Nor is one for a program with a NUL character, which no link or file opens, or
+  // half of a surrogate pair, which is no text (`canShare`): the child is asked to delete
+  // that invisible character. Without a clipboard (an insecure
+  // page) or when it refuses, the link is shown in a prompt to copy by hand.
+  shareButton.addEventListener('click', async () => {
+    if (!canShare(editor.value)) {
+      showStatus(() => text('shareNotText'), true, null);
+      return;
+    }
+    const link = shareLink(window.location.href, editor.value);
+    if (link.length > maxLinkLength) {
+      showStatus(() => text('shareTooLong'), true, null);
+      return;
+    }
+    try {
+      await window.navigator.clipboard.writeText(link);
+    } catch {
+      showStatus(() => text('shareNotCopied'), false, null);
+      window.prompt(text('shareCopyPrompt'), link);
+      return;
+    }
+    showStatus(() => text('shareCopied'), false, null);
+  });
+  // A shared link (`#code=` in the page's fragment) opens its program in the editor, in
+  // place of the saved one, which stays in localStorage until the child edits the shared
+  // program. Like Open, it asks first when the editor's program or the saved one may be lost
+  // (`losesWork`); a link with the editor's own program replaces nothing and asks nothing.
+  // A broken or too long link changes nothing and says so. The fragment is then taken off
+  // the address, so a reload brings back what is saved instead of asking again. A link
+  // pasted into an open tab is a hashchange, and opens the same way.
+  function openSharedLink() {
+    const shared = programFromLink(window.location?.href);
+    if (!shared) return;
+    // The whole address without its fragment: a path alone that starts with `//` would be
+    // read as another host.
+    try {
+      window.history.replaceState(null, '', window.location.href.split('#')[0]);
+    } catch {
+      // The fragment stays; a reload opens the link again.
+    }
+    if (shared.problem) {
+      const key = shared.problem === 'tooLong' ? 'sharedTooLong' : 'sharedBroken';
+      showStatus(() => text(key), true, null);
+      return;
+    }
+    const same = lf(editor.value) === lf(shared.program);
+    if (!same && losesWork(shared.program) && !window.confirm(text('sharedReplace'))) return;
+    readCount++;
+    // A shared program is in no file of the child's: it never becomes `opened`, so Open over
+    // it asks.
+    if (!same) {
+      editor.value = shared.program;
+      fileName = null;
+    }
+    showStatus(() => text('sharedLoaded'), false, null);
+  }
+  openSharedLink();
+  // A link pasted into this tab changes only the fragment: the page is not loaded again.
+  window.addEventListener('hashchange', openSharedLink);
+
   status.addEventListener('click', selectErrorLine);
   status.addEventListener('keydown', (event) => {
     if (event.key === 'Enter' && !event.ctrlKey && !event.metaKey) {

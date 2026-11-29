@@ -10,6 +10,7 @@ import { commands } from '../src/commands.js';
 import { languages, strings, translate } from '../src/i18n.js';
 import { run } from '../src/interpreter.js';
 import { seededRandom } from '../src/random.js';
+import { maxLinkLength, shareLink } from '../src/share.js';
 
 function fakeContext(calls) {
   // Records every method call as [name, ...args] and every property set as ['set', name, value].
@@ -74,7 +75,10 @@ function fakeTimers() {
 
 // The shipped index.html as a fake DOM: an element for every start tag with an id or a
 // UI-string or language marker, with its attributes, in markup order.
-function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage = fakeStorage(), rawLineEndings = false } = {}) {
+// The page's address in a fake tab: `url` may have a fragment (a shared link).
+const pageAddress = 'https://example.org/somewhere/vibed-logo/index.html';
+
+function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage = fakeStorage(), rawLineEndings = false, url = pageAddress } = {}) {
   const html = shippedHtml();
   const calls = [];
   const document = {
@@ -205,6 +209,33 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     });
   }
 
+  // The address bar: `location` as the URL `url`, and history.replaceState() changing it
+  // in place (relative to it, as in a browser).
+  const location = {};
+  const goTo = (address) => {
+    const parsed = new URL(address, location.href);
+    Object.assign(location, { href: parsed.href, hash: parsed.hash, pathname: parsed.pathname, search: parsed.search });
+  };
+  goTo(url);
+  const history = {
+    replaced: [],
+    replaceState(state, unused, address) {
+      this.replaced.push(address);
+      goTo(address);
+    },
+  };
+  // The clipboard: every text written to it, or a refusal when `refuse` is set (no
+  // permission, an insecure page).
+  const clipboard = {
+    texts: [],
+    refuse: false,
+    writeText(text) {
+      if (this.refuse) return Promise.reject(new Error('NotAllowedError'));
+      this.texts.push(text);
+      return Promise.resolve();
+    },
+  };
+
   const observers = [];
   // Every media query asked for, with its 'change' listeners and whether they are once-only.
   const mediaQueries = [];
@@ -220,6 +251,15 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
       this.confirms.push(message);
       return this.confirmAnswer;
     },
+    // Every prompt() shown, as [message, default text].
+    prompts: [],
+    prompt(message, text) {
+      this.prompts.push([message, text]);
+      return null;
+    },
+    location,
+    history,
+    navigator: { clipboard },
     listeners: {},
     addEventListener(type, listener) {
       (this.listeners[type] ??= []).push(listener);
@@ -269,7 +309,7 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     },
   };
 
-  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries, timers, links, blobs };
+  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries, timers, links, blobs, clipboard, history };
 }
 
 // The markup as the page shows it now: every wired element with its current attributes,
@@ -852,7 +892,7 @@ test('the shipped index.html links files that exist and its entry script wires u
   for (const path of imports) assert.ok(exists(path), `module ${path} exists`);
 
   // The elements the page looks up must be in the markup, each of the right kind.
-  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', 'open-file': 'input' };
+  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', share: 'button', 'open-file': 'input' };
   for (const [id, tag] of Object.entries(kinds)) {
     assert.equal(tagWithId(html, id), tag, `#${id} is a <${tag}>`);
   }
@@ -883,7 +923,7 @@ test('the shipped index.html links files that exist and its entry script wires u
     delete globalThis.window;
   }
 
-  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'open', 'open-file', 'output', 'run', 'save', 'status']);
+  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'open', 'open-file', 'output', 'run', 'save', 'share', 'status']);
   assert.equal(page.editor.value, commands[0].example.hu, 'the entry script ran init');
   page.run.dispatch('click');
   assert.equal(page.status.textContent, 'Kész.');
@@ -1902,4 +1942,388 @@ test('an opened file replaces the program, so the last error no longer selects a
   page.editor.setSelectionRange(1, 1);
   page.status.dispatch('click');
   assert.deepEqual([page.editor.selectionStart, page.editor.selectionEnd], [1, 1]);
+});
+
+// Clicks Share and waits for the clipboard: the link copied, if any.
+async function share(page) {
+  const copied = page.clipboard.texts.length;
+  await Promise.all(page.share.dispatch('click').results);
+  return page.clipboard.texts.length > copied ? page.clipboard.texts.at(-1) : null;
+}
+
+test('Share copies a link to this page that holds the program, and says so', async () => {
+  const page = fakePage({ url: `${pageAddress}?x=1#old` });
+  init(page.document, page.window);
+  const program = 'tanuld négyzet\n  ismételd 4 [előre 50 jobbra 90]\nvége\nnégyzet ; ŐŰ őű 🐢';
+  type(page, program);
+  const link = await share(page);
+  assert.equal(link, shareLink(`${pageAddress}?x=1`, program));
+  assert.ok(link.startsWith(`${pageAddress}?x=1#code=`), 'the page it is on, whatever its address');
+  assert.equal(page.status.textContent, strings.hu.shareCopied);
+  assert.equal(page.status.classList.contains('error'), false);
+  // In the UI language.
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.status.textContent, strings.en.shareCopied);
+});
+
+test('Share copies no link longer than 8,000 characters, and suggests a file instead', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  // The longest program whose link fits, and one character more.
+  let fits = '';
+  while (shareLink(page.window.location.href, `${fits}x`).length <= maxLinkLength) fits += 'x';
+  type(page, fits);
+  assert.equal(await share(page), shareLink(pageAddress, fits));
+  type(page, `${fits}x`);
+  assert.equal(await share(page), null, 'nothing copied');
+  assert.equal(page.status.textContent, strings.hu.shareTooLong);
+  assert.equal(page.status.classList.contains('error'), true);
+  assert.deepEqual(page.window.prompts, []);
+});
+
+test('when the clipboard refuses the link, or there is none, the link is shown to copy by hand', async () => {
+  for (const refuse of [(page) => (page.clipboard.refuse = true), (page) => delete page.window.navigator.clipboard]) {
+    const page = fakePage();
+    init(page.document, page.window);
+    refuse(page);
+    type(page, 'előre 10');
+    assert.equal(await share(page), null);
+    assert.deepEqual(page.window.prompts, [[strings.hu.shareCopyPrompt, shareLink(pageAddress, 'előre 10')]]);
+    assert.equal(page.status.textContent, strings.hu.shareNotCopied);
+  }
+});
+
+test('a copied link opens its program in a fresh tab, without saving it until the child edits it', async () => {
+  const program = 'tanuld csillag\n  ismételd 5 [előre 100 jobbra 144]\nvége\ncsillag ; ŐŰ őű 🐢';
+  const teacher = fakePage();
+  init(teacher.document, teacher.window);
+  type(teacher, program);
+  const link = await share(teacher);
+
+  const storage = fakeStorage({ 'vibedLogo.language': 'en' });
+  const page = fakePage({ storage, url: link });
+  init(page.document, page.window);
+  assert.equal(page.editor.value, program);
+  assert.equal(page.status.textContent, strings.en.sharedLoaded);
+  assert.equal(page.status.classList.contains('error'), false);
+  assert.deepEqual(page.window.confirms, [], 'nothing to lose, nothing asked');
+  page.timers.advance(2000);
+  page.window.dispatch('pagehide');
+  assert.equal(storedProgram(page), undefined, 'not saved before an edit');
+  page.run.dispatch('click');
+  assert.equal(page.status.textContent, strings.en.done);
+  type(page, `${program}\ncsillag`);
+  page.timers.advance(2000);
+  assert.equal(storedProgram(page), `${program}\ncsillag`, 'an edit is saved as usual');
+});
+
+test("a shared link asks before replacing the child's saved program, and keeps it if they say no", () => {
+  const link = shareLink(`${pageAddress}?x=1`, 'előre 10');
+  for (const answer of [false, true]) {
+    const storage = fakeStorage({ 'vibedLogo.program': 'fd 77' });
+    const page = fakePage({ storage, url: link });
+    page.window.confirmAnswer = answer;
+    init(page.document, page.window);
+    assert.deepEqual(page.window.confirms, [strings.hu.sharedReplace]);
+    // Either way the fragment is taken off the address, so a reload does not ask again.
+    assert.deepEqual(page.history.replaced, [`${pageAddress}?x=1`]);
+    assert.equal(page.window.location.hash, '');
+    if (answer) {
+      assert.equal(page.editor.value, 'előre 10');
+      assert.equal(page.status.textContent, strings.hu.sharedLoaded);
+    } else {
+      assert.equal(page.editor.value, 'fd 77', 'no: the program stays');
+      assert.equal(page.status.textContent, strings.hu.hint);
+    }
+    page.timers.advance(2000);
+    page.window.dispatch('pagehide');
+    assert.equal(storedProgram(page), 'fd 77', 'the saved program is not overwritten without an edit');
+    // A reload, at the address without the fragment, brings back the saved program.
+    const reloaded = fakePage({ storage, url: page.window.location.href });
+    init(reloaded.document, reloaded.window);
+    assert.equal(reloaded.editor.value, 'fd 77');
+    assert.deepEqual(reloaded.window.confirms, []);
+  }
+});
+
+test('taking the fragment off keeps the page where it is, even at a path starting with //', () => {
+  // A path such as `//evil.example/x` read on its own is a host, not a path of this page.
+  for (const address of ['https://example.org//evil.example/x?y=1', 'https://example.org//evil.example', `${pageAddress}?x=1`]) {
+    const page = fakePage({ url: `${address}#code=ZmQgMTA` });
+    init(page.document, page.window);
+    assert.equal(page.editor.value, 'fd 10');
+    assert.deepEqual(page.history.replaced, [address], address);
+    assert.equal(page.window.location.href, address);
+    assert.equal(page.window.location.hash, '');
+  }
+});
+
+test('a shared link does not ask over the welcome example, an empty program or the same program', () => {
+  const link = shareLink(pageAddress, 'előre 10\r\njobbra 90');
+  for (const stored of [undefined, '', ' \n', commands[0].example.hu, commands[0].example.en, 'előre 10\njobbra 90']) {
+    const storage = fakeStorage(stored === undefined ? {} : { 'vibedLogo.program': stored });
+    const page = fakePage({ storage, url: link });
+    page.window.confirmAnswer = false;
+    init(page.document, page.window);
+    assert.deepEqual(page.window.confirms, [], JSON.stringify(stored));
+    assert.equal(page.editor.value, 'előre 10\njobbra 90');
+  }
+  // In the UI language.
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.language': 'en', 'vibedLogo.program': 'fd 77' }), url: link });
+  init(page.document, page.window);
+  assert.deepEqual(page.window.confirms, [strings.en.sharedReplace]);
+});
+
+test('a broken or too long link opens nothing, keeps the program and says why in a friendly way', () => {
+  const cases = [
+    ['#code=ZmQ gMTA', 'sharedBroken'],
+    ['#code=_w', 'sharedBroken'],
+    ['#code=Z', 'sharedBroken'],
+    // The link for `fd 10` cut short by one character: never `fd 1`.
+    ['#code=ZmQgMT', 'sharedBroken'],
+    [`#code=${'A'.repeat(maxLinkLength)}`, 'sharedTooLong'],
+  ];
+  for (const [hash, key] of cases) {
+    for (const stored of [{}, { 'vibedLogo.program': 'fd 77' }]) {
+      const storage = fakeStorage({ ...stored });
+      const page = fakePage({ storage, url: `${pageAddress}${hash}` });
+      init(page.document, page.window);
+      assert.equal(page.editor.value, stored['vibedLogo.program'] ?? commands[0].example.hu, hash);
+      assert.equal(page.status.textContent, strings.hu[key], hash);
+      assert.equal(page.status.classList.contains('error'), true);
+      assert.deepEqual(page.window.confirms, []);
+      assert.equal(page.window.location.hash, '', 'the broken fragment is taken off too');
+      page.timers.advance(2000);
+      page.window.dispatch('pagehide');
+      assert.equal(storedProgram(page), stored['vibedLogo.program']);
+      page.run.dispatch('click');
+      assert.equal(page.status.textContent, strings.hu.done, 'the page still works');
+    }
+  }
+  // Another fragment is not a shared link: nothing is said and the address stays.
+  const page = fakePage({ url: `${pageAddress}#top` });
+  init(page.document, page.window);
+  assert.equal(page.status.textContent, strings.hu.hint);
+  assert.deepEqual(page.history.replaced, []);
+});
+
+test('Open over a shared program asks: only a file opened counts as kept, and the draft saved before the link is still there', async () => {
+  for (const stored of [{ 'vibedLogo.program': 'fd 77' }, {}]) {
+    const page = fakePage({ storage: fakeStorage(stored), url: shareLink(pageAddress, 'előre 10') });
+    init(page.document, page.window);
+    page.window.confirms.length = 0;
+    page.window.confirmAnswer = false;
+    await open(page, new File(['előre 20'], 'első.logo'));
+    const label = stored['vibedLogo.program'] ?? 'nothing saved';
+    // With a draft saved before the link, the question says that draft goes too.
+    const key = stored['vibedLogo.program'] ? 'openReplaceStored' : 'openReplace';
+    assert.deepEqual(page.window.confirms, [translate('hu', key, { name: 'első.logo' })], label);
+    assert.equal(page.editor.value, 'előre 10');
+  }
+  // An edited shared program is only in localStorage: Open asks.
+  const edited = fakePage({ url: shareLink(pageAddress, 'előre 10') });
+  init(edited.document, edited.window);
+  type(edited, 'előre 10\nfd 1');
+  edited.window.confirmAnswer = false;
+  await open(edited, new File(['előre 20'], 'első.logo'));
+  assert.equal(edited.window.confirms.length, 1);
+  assert.equal(edited.editor.value, 'előre 10\nfd 1');
+});
+
+test('Open says when the program saved earlier in this browser, not only the one on screen, would be replaced', async () => {
+  // Hidden behind a shared program, or behind a program the browser put back in the editor:
+  // the saved draft is asked about in its own words, in both languages.
+  for (const lang of ['hu', 'en']) {
+    const hidden = [
+      { url: shareLink(pageAddress, 'előre 10') },
+      { url: shareLink(pageAddress, commands[0].example.hu) },
+      { editorText: commands[0].example.hu },
+      { editorText: 'előre 40' },
+    ];
+    for (const options of hidden) {
+      const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77', 'vibedLogo.language': lang }), ...options });
+      init(page.document, page.window);
+      page.window.confirms.length = 0;
+      page.window.confirmAnswer = false;
+      await open(page, new File(['előre 20'], 'első.logo'));
+      assert.deepEqual(page.window.confirms, [translate(lang, 'openReplaceStored', { name: 'első.logo' })], JSON.stringify(options));
+      assert.equal(storedProgram(page), 'fd 77');
+    }
+    // The saved draft on screen, edited or not (its typing save still waiting), is the
+    // program on screen: the usual question.
+    for (const edit of ['', '\nfd 1']) {
+      const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77', 'vibedLogo.language': lang }) });
+      init(page.document, page.window);
+      if (edit) type(page, `fd 77${edit}`);
+      page.window.confirmAnswer = false;
+      await open(page, new File(['előre 20'], 'első.logo'));
+      assert.deepEqual(page.window.confirms, [translate(lang, 'openReplace', { name: 'első.logo' })], JSON.stringify(edit));
+      assert.equal(page.editor.value, `fd 77${edit}`);
+    }
+  }
+  assert.notEqual(strings.hu.openReplaceStored, strings.hu.openReplace);
+  assert.notEqual(strings.en.openReplaceStored, strings.en.openReplace);
+});
+
+test('declining Open after a shared link keeps the draft saved before it, in the editor and after a reload', async () => {
+  // The shared program is accepted over the saved draft, which stays only in localStorage.
+  // Even a link with the welcome example, which is never worth keeping itself, must not let
+  // Open overwrite that draft unasked.
+  for (const shared of ['előre 10', commands[0].example.hu]) {
+    const storage = fakeStorage({ 'vibedLogo.program': 'fd 77' });
+    const page = fakePage({ storage, url: shareLink(pageAddress, shared) });
+    init(page.document, page.window);
+    assert.deepEqual(page.window.confirms, [strings.hu.sharedReplace]);
+    assert.equal(page.editor.value, shared);
+    page.window.confirmAnswer = false;
+    await open(page, new File(['előre 20'], 'első.logo'));
+    assert.equal(page.window.confirms.length, 2, 'Open asks too');
+    assert.equal(page.editor.value, shared, 'no: the editor stays');
+    page.timers.advance(2000);
+    page.window.dispatch('pagehide');
+    assert.equal(storedProgram(page), 'fd 77', 'no: the saved draft stays');
+    const reloaded = fakePage({ storage, url: page.window.location.href });
+    init(reloaded.document, reloaded.window);
+    assert.equal(reloaded.editor.value, 'fd 77');
+  }
+  // A program the browser put back in the editor hides the saved draft the same way.
+  const storage = fakeStorage({ 'vibedLogo.program': 'fd 77' });
+  const page = fakePage({ editorText: commands[0].example.hu, storage });
+  init(page.document, page.window);
+  page.window.confirmAnswer = false;
+  await open(page, new File(['előre 20'], 'első.logo'));
+  assert.equal(page.window.confirms.length, 1);
+  assert.equal(storedProgram(page), 'fd 77');
+  // Nor is a file the same as the saved draft, or the draft the last file opened, asked about.
+  page.window.confirms.length = 0;
+  await open(page, new File(['fd 77'], 'vázlat.logo'));
+  assert.deepEqual(page.window.confirms, []);
+  page.history.replaceState(null, '', shareLink(pageAddress, 'előre 30'));
+  page.window.dispatch('hashchange');
+  assert.deepEqual(page.window.confirms, []);
+  assert.equal(page.editor.value, 'előre 30');
+});
+
+test('a link pasted into the open tab opens its program too, asking first over an edited one', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const before = (await save(page)).name;
+  await open(page, new File(['előre 5'], 'csiga.logo'));
+  type(page, 'előre 5\nfd 1');
+  // Only the fragment changes, so the page is not loaded again: the browser says hashchange.
+  page.history.replaceState(null, '', shareLink(pageAddress, 'előre 10'));
+  page.window.confirmAnswer = false;
+  page.window.dispatch('hashchange');
+  assert.deepEqual(page.window.confirms, [strings.hu.sharedReplace]);
+  assert.equal(page.editor.value, 'előre 5\nfd 1');
+  assert.equal(page.window.location.hash, '');
+  page.history.replaceState(null, '', shareLink(pageAddress, 'előre 10'));
+  page.window.confirmAnswer = true;
+  page.window.dispatch('hashchange');
+  assert.equal(page.editor.value, 'előre 10');
+  assert.equal(page.status.textContent, strings.hu.sharedLoaded);
+  // A shared program has no file name: Save names it by the default name again.
+  assert.equal(save(page).name, before);
+  page.window.dispatch('hashchange');
+  assert.equal(page.window.confirms.length, 2, 'an empty fragment changes nothing');
+});
+
+test('a file read slowly does not replace a shared program opened meanwhile', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const slow = slowFile('lassú.logo', 'előre 100');
+  const opening = choose(page, slow.file);
+  page.history.replaceState(null, '', shareLink(pageAddress, 'hátra 50'));
+  page.window.dispatch('hashchange');
+  slow.finish();
+  await opening;
+  assert.equal(page.editor.value, 'hátra 50');
+  assert.equal(page.status.textContent, strings.hu.sharedLoaded);
+});
+
+test("a link with the child's own saved program does not make it count as kept: Open still asks", async () => {
+  // The same program as the saved draft: nothing is replaced, nothing asked.
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77' }), url: shareLink(pageAddress, 'fd 77') });
+  page.window.confirmAnswer = false;
+  init(page.document, page.window);
+  assert.deepEqual(page.window.confirms, []);
+  assert.equal(page.editor.value, 'fd 77');
+  // Its only copy is still in localStorage: Open asks, and no keeps it.
+  await open(page, new File(['előre 20'], 'első.logo'));
+  assert.equal(page.window.confirms.length, 1);
+  assert.equal(page.editor.value, 'fd 77');
+  assert.equal(storedProgram(page), 'fd 77');
+  // A link replacing another program with the one saved: that one is the child's draft too.
+  const restored = fakePage({ editorText: 'fd 5', storage: fakeStorage({ 'vibedLogo.program': 'fd 77' }), url: shareLink(pageAddress, 'fd 77') });
+  init(restored.document, restored.window);
+  assert.deepEqual(restored.window.confirms, [strings.hu.sharedReplace]);
+  assert.equal(restored.editor.value, 'fd 77');
+  restored.window.confirmAnswer = false;
+  await open(restored, new File(['előre 20'], 'első.logo'));
+  assert.equal(restored.window.confirms.length, 2);
+  assert.equal(restored.editor.value, 'fd 77');
+});
+
+test('a malformed link never clears the editor: it keeps the program and says the link is broken', () => {
+  for (const hash of ['#code==', '#code=a', '#code=@@']) {
+    const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77' }), url: `${pageAddress}${hash}` });
+    init(page.document, page.window);
+    assert.equal(page.editor.value, 'fd 77', hash);
+    assert.equal(page.status.textContent, strings.hu.sharedBroken, hash);
+    assert.equal(page.status.classList.contains('error'), true);
+    assert.deepEqual(page.window.confirms, []);
+  }
+});
+
+// A link Share would make to this page (with a query of 0 to 3 characters after `?p=`) of
+// exactly `length` characters, and its program.
+function linkOfLength(length) {
+  for (let extra = 0; extra < 4; extra++) {
+    const address = `${pageAddress}?p=${'q'.repeat(extra)}`;
+    let program = '';
+    while (shareLink(address, program).length < length) program += 'x';
+    if (shareLink(address, program).length === length) return { link: shareLink(address, program), program };
+  }
+  throw new Error(`no link of ${length} characters`);
+}
+
+test('an incoming link opens up to 8,000 characters in all, the longest Share copies, and no longer', () => {
+  const fits = linkOfLength(maxLinkLength);
+  const fitting = fakePage({ url: fits.link });
+  init(fitting.document, fitting.window);
+  assert.equal(fitting.editor.value, fits.program);
+  assert.equal(fitting.status.textContent, strings.hu.sharedLoaded);
+  // One character more: its fragment alone would fit, but the link is longer than Share gives.
+  const long = linkOfLength(maxLinkLength + 1);
+  assert.ok(long.link.length - long.link.indexOf('#') <= maxLinkLength);
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77' }), url: long.link });
+  init(page.document, page.window);
+  assert.equal(page.editor.value, 'fd 77');
+  assert.equal(page.status.textContent, strings.hu.sharedTooLong);
+  assert.equal(page.status.classList.contains('error'), true);
+});
+
+test('Share copies no link for a program with a NUL character, which no link opens, and asks to delete it', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  type(page, 'előre 10 ; a\u0000b');
+  assert.equal(await share(page), null, 'nothing copied');
+  assert.deepEqual(page.window.prompts, []);
+  assert.equal(page.status.textContent, strings.hu.shareNotText);
+  assert.equal(page.status.classList.contains('error'), true);
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.status.textContent, strings.en.shareNotText);
+  // Half of a character pair (a lone surrogate, as pasting may leave) is no text either.
+  for (const program of ['előre 10 ; \uD83D', 'előre 10 ; \uDC22']) {
+    type(page, program);
+    assert.equal(await share(page), null, 'nothing copied');
+    assert.deepEqual(page.window.prompts, []);
+    assert.equal(page.status.textContent, strings.en.shareNotText);
+  }
+  // Open refuses a file with one too, so the child is asked to take the invisible
+  // character out, not to send a file.
+  for (const lang of ['hu', 'en']) {
+    assert.doesNotMatch(strings[lang].shareNotText, /\.logo|\.txt/, lang);
+    assert.doesNotMatch(strings[lang].shareNotText, new RegExp(strings[lang].save), lang);
+  }
 });

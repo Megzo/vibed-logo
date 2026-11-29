@@ -146,10 +146,34 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   opened file, else `defaultName`; a browser never reports whether the download happened, so
   a Save never counts as a copy kept. Open reads `#open-file` as bytes, drops a read
   finished after an edit or a later choice (`readCount`), and asks
-  `window.confirm(openReplace)` before replacing a non-empty program that is not a welcome
-  example nor `editor.value` as it was after the last Open (a textarea turns CRLF and CR
-  into LF, and so does the fake editor in `test/app.test.js`); the opened program is saved
-  at once, replacing a typing save still waiting.
+  `window.confirm(openReplace)` when `losesWork(program)`: the editor's program or the one
+  in localStorage is non-empty, not a welcome example, not the incoming program and not
+  `opened` (`editor.value` as it was after the last file Open; a textarea turns CRLF and CR
+  into LF, and so does the fake editor in `test/app.test.js`). A typing save still waiting
+  is stored first; when the stored program then differs from the editor's and may be lost
+  (hidden behind a shared program, or one the browser put back), it asks
+  `openReplaceStored` instead, which says that program goes too. No keeps both. The opened
+  program is saved at once, after that typing save, so the old program never overwrites it.
+- `src/share.js`: share links, pure: `shareLink(pageUrl, program)` is the page's URL (its
+  fragment dropped, never a host of its own) plus `#code=` and the UTF-8 bytes in base64url
+  without padding; `programFromLink(href)` is `null` for no `#code=` fragment, `{ program }`,
+  or `{ problem }`: `tooLong` when the whole link (not just its fragment) is over
+  `maxLinkLength` (8000), `broken` when the fragment is not strict base64url (its alphabet
+  only, no `=`, a length mod 4 never 1, and exactly the text Share makes for its bytes, so a
+  cut-short last character is no other program) of UTF-8 text, or fails `canShare()` (a
+  NUL, or a lone surrogate: half of a pair, no Unicode text). Share
+  checks the same whole link and `canShare()` before copying (`shareTooLong`,
+  `shareNotText`), and shows the link in `window.prompt` when the clipboard is missing or
+  refuses. `app.js` opens a link at load and on `hashchange`: it asks
+  `confirm(sharedReplace)` under the same rule as Open (`losesWork()`), never saves the
+  shared program until an edit, and counts as an Open for `readCount` (no file name). A link
+  with the editor's own program changes nothing; a shared program never becomes `opened`,
+  so Open over it asks, and a draft kept only in localStorage is never replaced unasked. The `#code=` fragment
+  is always taken off with `history.replaceState(null, '', location.href.split('#')[0])`
+  (the whole URL: a path alone starting with `//` is another host), so a reload brings back
+  what is saved.
+  The fake page in `test/app.test.js` has `location`, `history`, `navigator.clipboard` and
+  `prompt` for this.
 - `src/turtle.js`: turtle state (`x`, `y`, `heading`, `visible`, `penDown`, `penColor`,
   `penSize`) and moves. `src/errors.js`: `LogoError`, whose `message` is `errorMessage('en')`.
 - `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports
