@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { commands } from '../src/commands.js';
-import { defaultLanguage, languages, strings, translate } from '../src/i18n.js';
+import { defaultLanguage, errorMessage, languages, strings, translate } from '../src/i18n.js';
 import { run } from '../src/interpreter.js';
 
 test('the UI languages are Hungarian and English, Hungarian by default', () => {
@@ -32,6 +32,19 @@ test('translate() fills in the parameters of a string', () => {
   assert.equal(translate('en', 'done'), 'Done.');
 });
 
+test('errorMessage() says an unknown colour in the UI language and falls back to the English message', () => {
+  const { error } = run('setpc "nocolor');
+  assert.equal(
+    errorMessage('hu', error),
+    'Nem ismerem ezt a színt: "nocolor". Ezeket a színeket ismerem: ' +
+      'fekete, fehér, szürke, piros, narancssárga, sárga, zöld, türkiz, világoskék, kék, lila, rózsaszín, barna.',
+  );
+  assert.equal(errorMessage('en', error), error.message);
+  assert.match(error.message, /^I don't know the colour "nocolor"\. I know these colours: black, white, grey, red, /);
+  const other = run('foo').error;
+  for (const lang of languages) assert.equal(errorMessage(lang, other), other.message);
+});
+
 // Equivalent programs, each written once with the English and once with the Hungarian
 // names, together using every name of every command. A new command adds its pairs here.
 const programPairs = [
@@ -46,6 +59,9 @@ const programPairs = [
   ['hideturtle fd 10 ht showturtle st', 'elrejt e 10 elrejt megmutat megmutat'],
   ['repeat 4 [fd 10 rt 90]', 'ismételd 4 [e 10 j 90]'],
   ['repeat 3 [repeat 2 [fd repcount rt 60] rt 10]', 'ism 3 [ismételd 2 [e ismszám j 60] j 10]'],
+  ['repeat 5 [fd 5 penup fd 10 pendown fd 10] pu fd 5 pd fd 5', 'ism 5 [e 5 tollatfel e 10 tollatle e 10] tf e 5 tl e 5'],
+  ['setpensize 5 fd 10 setpensize 0.5 fd 10', 'tollvastagság 5 e 10 tv 0.5 e 10'],
+  ['setpencolor "red fd 10 setpc "BLUE fd 10', 'tollszín "piros e 10 tsz "KÉK e 10'],
 ];
 
 test('the program pairs use every name of every command', () => {

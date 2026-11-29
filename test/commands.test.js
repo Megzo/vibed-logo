@@ -32,7 +32,7 @@ test('folding drops case and accents', () => {
 });
 
 test('the registered primitives are exactly the ones built so far, with their aliases', () => {
-  // Issues #1, #3 and #4 so far. Later issues extend this list with the commands they add.
+  // Issues #1, #3, #4 and #5 so far. Later issues extend this list with the commands they add.
   assert.deepEqual(
     commands.map(({ id, names }) => ({ id, names })),
     [
@@ -49,6 +49,10 @@ test('the registered primitives are exactly the ones built so far, with their al
       { id: 'showturtle', names: { en: ['showturtle', 'st'], hu: ['megmutat'] } },
       { id: 'repeat', names: { en: ['repeat'], hu: ['ismételd', 'ism'] } },
       { id: 'repcount', names: { en: ['repcount'], hu: ['ismszám'] } },
+      { id: 'penup', names: { en: ['penup', 'pu'], hu: ['tollatfel', 'tf'] } },
+      { id: 'pendown', names: { en: ['pendown', 'pd'], hu: ['tollatle', 'tl'] } },
+      { id: 'setpensize', names: { en: ['setpensize'], hu: ['tollvastagság', 'tv'] } },
+      { id: 'setpencolor', names: { en: ['setpencolor', 'setpc'], hu: ['tollszín', 'tsz'] } },
     ],
   );
 });
@@ -118,7 +122,68 @@ const exampleShows = {
         ({ x1, y1, x2, y2 }, i) => Math.abs(Math.hypot(x2 - x1, y2 - y1) - (i + 1)) < 1e-9,
       )) ||
     'its lines do not grow by one step each round',
+  // The pen is lifted for a stretch: the line has a gap where the turtle moved without it.
+  penup: ({ segments, turtle }) =>
+    (segments.length > 0 &&
+      Math.hypot(turtle.x, turtle.y) >
+        segments.reduce((sum, { x1, y1, x2, y2 }) => sum + Math.hypot(x2 - x1, y2 - y1), 0) + 1e-9) ||
+    'the turtle never moves without drawing',
+  // The pen is up right before it, and the example draws more once it is down again.
+  pendown: ({ segments }, { before, through }) =>
+    (!run(before).turtle.penDown && segments.length > run(through).segments.length) ||
+    'the pen is not up right before it, or nothing is drawn after it',
+  // Lines drawn after it are thicker than the default ones.
+  setpensize: ({ segments }) => {
+    const plain = run('fd 1').segments[0].width;
+    return segments.some((segment) => segment.width > plain) || 'it draws no thicker line';
+  },
+  // A line before it in the default colour, and one after it in another colour.
+  setpencolor: ({ segments }) => {
+    const plain = run('fd 1').segments[0].color;
+    return (segments.some((s) => s.color === plain) && segments.some((s) => s.color !== plain)) ||
+      'it does not draw a line in the default colour and then one in another colour';
+  },
 };
+
+// Where a token starts in its source, as a string index: its line and column (1-based,
+// in code points) are turned back into an index, ending lines as the lexer does.
+const indexOf = (source, { line, col }) => {
+  let i = 0;
+  for (let l = 1; l < line; l++) {
+    while (source[i] !== '\n' && source[i] !== '\r') i++;
+    i += source[i] === '\r' && source[i + 1] === '\n' ? 2 : 1;
+  }
+  for (let c = 1; c < col; c++) i += String.fromCodePoint(source.codePointAt(i)).length;
+  return i;
+};
+
+// The source before the token at `at`, through it, and after it, cut from the source text
+// itself, so quotes, brackets and spacing stay as they were written.
+const splitAt = (source, tokens, at) => {
+  const start = indexOf(source, tokens[at]);
+  const end = at + 1 < tokens.length ? indexOf(source, tokens[at + 1]) : source.length;
+  return {
+    before: source.slice(0, start),
+    through: source.slice(0, end),
+    after: source.slice(end),
+  };
+};
+
+test('an example is split around its command without losing quotes', () => {
+  const source = 'setpc "red pu fd 50\nfd 10';
+  const tokens = tokenize(source);
+  const parts = splitAt(source, tokens, 2);
+  assert.deepEqual(parts, {
+    before: 'setpc "red ',
+    through: 'setpc "red pu ',
+    after: 'fd 50\nfd 10',
+  });
+  assert.equal(run(parts.before).error, null);
+  assert.equal(run(parts.through).error, null);
+  // Columns count code points, so a two-unit character before the command keeps its place.
+  const turtle = 'setpc "\u{1F422} pu fd 1';
+  assert.equal(splitAt(turtle, tokenize(turtle), 2).before, 'setpc "\u{1F422} ');
+});
 
 test('every command example uses the command and does what it shows, in both languages', () => {
   for (const command of commands) {
@@ -134,12 +199,7 @@ test('every command example uses the command and does what it shows, in both lan
         (token) => token.type === 'word' && own.has(foldName(token.value)),
       );
       assert.ok(at >= 0, `${label} uses ${command.id} by one of its ${lang} names`);
-      const source = (part) => part.map((token) => token.value).join(' ');
-      const parts = {
-        before: source(tokens.slice(0, at)),
-        through: source(tokens.slice(0, at + 1)),
-        after: source(tokens.slice(at + 1)),
-      };
+      const parts = splitAt(example, tokens, at);
       const result = run(example);
       assert.equal(result.error, null, label);
       const shown = check(result, parts);

@@ -4,12 +4,13 @@
 // Nodes:
 //   { type: 'call', command, name, args: [node], line, col }
 //   { type: 'number', value, line, col }
+//   { type: 'quoted', value, line, col }, a quoted word ("red), its value without the quote
 //   { type: 'list', items: [token | list node], body?: [node], line, col }
 //
-// A list's items are its word and number tokens and its nested lists. A list written as
-// the input of a `list`-typed input (`repeat 4 [fd 10]`) is an instruction list: its items
-// are also parsed into `body`, the instructions it runs, so a mistake inside it is a
-// syntax error too.
+// A list's items are its word, quoted word and number tokens and its nested lists. A list
+// written as the input of a `list`-typed input (`repeat 4 [fd 10]`) is an instruction list:
+// its items are also parsed into `body`, the instructions it runs, so a mistake inside it
+// is a syntax error too.
 //
 // Instructions are parsed from a sequence: the tokens of the program, or the items of an
 // instruction list. A list's tokens are read once, into its node and the nodes of the
@@ -22,6 +23,7 @@ import { LogoError } from './errors.js';
 function nodeText(node) {
   if (node.type === 'list') return `[${node.items.map(nodeText).join(' ')}]`;
   if (node.type === 'call') return [node.name, ...node.args.map(nodeText)].join(' ');
+  if (node.type === 'quoted') return `"${node.value}`;
   return String(node.value);
 }
 
@@ -112,8 +114,9 @@ export function parse(tokens) {
     const token = items[pos];
     switch (token.type) {
       case 'number':
+      case 'quoted':
         pos++;
-        return { type: 'number', value: token.value, line: token.line, col: token.col };
+        return { type: token.type, value: token.value, line: token.line, col: token.col };
       case '[':
       case 'list':
         return takeList();

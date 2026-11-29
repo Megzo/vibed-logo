@@ -20,6 +20,15 @@ test('each mistake has its own error code and a readable English message', () =>
     ['e ISMSZÁM', 'notInRepeat', 'ISMSZÁM only works inside a loop.'],
     ['repeat 10000000 [fd 1]', 'tooLong', 'This program runs too long, so I stopped it.'],
     ['fd ' + '['.repeat(101), 'tooDeep', 'There are too many [ ] inside each other here.'],
+    ['tv 0', 'notPositive', 'tv needs a number bigger than 0, but got 0.'],
+    ['setpc 5', 'wrongInputType', 'setpc needs a word as input, but got 5.'],
+    ['fd "red', 'wrongInputType', 'fd needs a number as input, but got "red.'],
+    [
+      'setpc "nocolor',
+      'unknownColor',
+      'I don\'t know the colour "nocolor". I know these colours: black, white, grey, red, orange, ' +
+        'yellow, green, turquoise, lightblue, blue, purple, pink, brown.',
+    ],
   ];
   for (const [source, code, message] of cases) {
     const label = source.slice(0, 20);

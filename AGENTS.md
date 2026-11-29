@@ -16,8 +16,11 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
                     commands.js      turtle.js              render.js ─► <canvas>
 ```
 
-- `src/lexer.js`: `tokenize(source)` makes `number`, `word`, `[` and `]` tokens, each with
-  `line` and `col` (1-based). `;` starts a comment to the end of the line; LF, CRLF and CR
+- `src/lexer.js`: `tokenize(source)` makes `number`, `word`, `quoted`, `[` and `]` tokens,
+  each with `line` and `col` (1-based). `"red` is a `quoted` token with the value `red`;
+  as in UCBLogo it runs up to a space, `[`, `]`, `(`, `)` or `;`, so `"light-blue` is one word.
+  A `"` starts one only where a token can start; inside a word it is part of the word
+  (`setpc"red` is one word). `;` starts a comment to the end of the line; LF, CRLF and CR
   all end a line. A word is read whole, then classified: `10`, `-10`, `.5` are numbers,
   `10fd` is a word. The source is scanned by Unicode code point: columns count code points,
   and an emoji is one character.
@@ -32,14 +35,21 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   and an instruction list's `body` is parsed from its `items`, reusing the nested list nodes.
 - `src/interpreter.js`: `run(source, { bounds, maxSteps })` returns
   `{ turtle, segments, error }`, never throws for user mistakes. Input types (`number`,
-  `list`) are checked here, at run time. `bounds` is `{ width, height }` of the fence (see
+  `word`, `list`) are checked here, at run time. A quoted word's value is a string without
+  its quote (in a list it keeps it, as in UCBLogo); messages show a word value as `"red`. `bounds` is `{ width, height }` of the fence (see
   Rules); without it the turtle is not fenced. `maxSteps` (default 1,000,000) is the step
   budget: every primitive call is one step, and the call over it is a `tooLong` error.
   A command runs an instruction list it got as input with `ctx.runList(list)`. Each list
   in the source is built once per run and its value shared, so no command may change a list.
 - `src/commands.js`: the command table, `foldName()` and `lookup()`.
-- `src/i18n.js`: the UI strings in both languages and `translate(lang, key, params)`.
-- `src/turtle.js`: turtle state and moves. `src/errors.js`: `LogoError` and its messages.
+- `src/colors.js`: the pen colours, one table: `id`, `names: { en, hu }` (one each, matched
+  through `foldName()`), `css`. The first, black, is the starting pen colour.
+- `src/i18n.js`: the UI strings in both languages, `translate(lang, key, params)` and
+  `errorMessage(lang, error)`, which says an error in the UI language when there is an
+  `error<Code>` string for its code (only `errorUnknownColor` so far) and falls back to the
+  English `error.message`. A param given per language (`{ en, hu }`) is said in `lang`.
+- `src/turtle.js`: turtle state (`x`, `y`, `heading`, `visible`, `penDown`, `penColor`,
+  `penSize`) and moves. `src/errors.js`: `LogoError` and its messages.
 - `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports
   `init(document, window)`, called from `index.html`; `render(canvas, result, size, dpr)`
   gets the canvas CSS size and the pixel ratio passed in, so neither reads DOM globals.
@@ -60,8 +70,12 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   what was drawn before it.
 - Logo coordinates: origin in the centre, y grows upwards, heading 0 is north and grows
   clockwise, in degrees. One turtle step is one CSS pixel.
-- A segment is `{ x1, y1, x2, y2 }` in Logo coordinates; later pen state is added as extra
-  fields on the segment.
+- A segment is `{ x1, y1, x2, y2, color, width }` in Logo coordinates: the line, and the
+  pen's CSS colour and width when it was drawn; later pen state is added as extra fields.
+  Every line a move draws goes through `draw()` in `src/turtle.js`, which records nothing
+  with the pen up and stamps the pen state. `render.js` draws each segment with its own
+  `color` and `width`. Tests that compare whole segments include the default pen
+  (`{ ...line, ...pen }`); `clearscreen` does not reset the pen.
 - Every UI string lives in `src/i18n.js`, keyed, with the same keys in `hu` and `en`.
   `index.html` has no text of its own: an element marked `data-i18n="key"` gets the string
   as its text, `data-i18n-aria-label` / `data-i18n-title` fill those attributes, and `app.js`

@@ -3,7 +3,7 @@
 // is called by index.html; the smoke test calls it with a fake DOM.
 
 import { commands } from './commands.js';
-import { defaultLanguage, languages, translate } from './i18n.js';
+import { defaultLanguage, errorMessage, languages, translate } from './i18n.js';
 import { run } from './interpreter.js';
 import { render } from './render.js';
 
@@ -71,7 +71,10 @@ export function init(document, window) {
     draw();
     const { error } = result;
     if (error) {
-      showStatus(() => (error.line ? text('errorAt', { line: error.line }) : '') + error.message, true);
+      showStatus(
+        () => (error.line ? text('errorAt', { line: error.line }) : '') + errorMessage(language, error),
+        true,
+      );
     } else {
       showStatus(() => text('done'), false);
     }

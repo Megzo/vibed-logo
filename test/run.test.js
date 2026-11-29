@@ -1,6 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { run } from '../src/interpreter.js';
+import { colors } from '../src/colors.js';
+
+// The pen state every segment carries when the program does not change the pen: black, the
+// first colour, 2 steps wide.
+const pen = { color: colors[0].css, width: 2 };
 
 test('an empty program draws nothing and leaves the turtle at home', () => {
   const result = run('');
@@ -105,7 +110,7 @@ test('an unexpected character is reported by run() and nothing is drawn', () => 
 test('fd -10 moves backwards and fd .5 moves half a step', () => {
   const back = run('fd -10');
   assert.equal(back.error, null);
-  assert.deepEqual(back.segments, [{ x1: 0, y1: 0, x2: 0, y2: -10 }]);
+  assert.deepEqual(back.segments, [{ x1: 0, y1: 0, x2: 0, y2: -10, ...pen }]);
   assert.equal(back.turtle.y, -10);
 
   const half = run('fd .5 fd -.25 fd 2.');
@@ -177,21 +182,21 @@ const bounds = { width: 300, height: 200 };
 test('without bounds the turtle is not fenced in', () => {
   const result = run('fd 1000');
   assert.equal(result.error, null);
-  assert.deepEqual(result.segments, [{ x1: 0, y1: 0, x2: 0, y2: 1000 }]);
+  assert.deepEqual(result.segments, [{ x1: 0, y1: 0, x2: 0, y2: 1000, ...pen }]);
 });
 
 test('a move past the top or bottom edge stops at the edge, and the program goes on', () => {
   const up = run('fd 1000\nfd -30', { bounds });
   assert.equal(up.error, null);
   assert.deepEqual(up.segments, [
-    { x1: 0, y1: 0, x2: 0, y2: 100 },
-    { x1: 0, y1: 100, x2: 0, y2: 70 },
+    { x1: 0, y1: 0, x2: 0, y2: 100, ...pen },
+    { x1: 0, y1: 100, x2: 0, y2: 70, ...pen },
   ]);
   assert.equal(up.turtle.y, 70);
 
   const down = run('fd -1000', { bounds });
   assert.equal(down.error, null);
-  assert.deepEqual(down.segments, [{ x1: 0, y1: 0, x2: 0, y2: -100 }]);
+  assert.deepEqual(down.segments, [{ x1: 0, y1: 0, x2: 0, y2: -100, ...pen }]);
   assert.deepEqual([down.turtle.x, down.turtle.y], [0, -100]);
 });
 
@@ -203,7 +208,7 @@ test('a huge finite move is fenced, not numberTooBig', () => {
 
 test('a move that ends exactly on the edge is kept whole', () => {
   const result = run('fd 60 fd 40', { bounds });
-  assert.deepEqual(result.segments[1], { x1: 0, y1: 60, x2: 0, y2: 100 });
+  assert.deepEqual(result.segments[1], { x1: 0, y1: 60, x2: 0, y2: 100, ...pen });
   assert.equal(result.turtle.y, 100);
 });
 
@@ -211,8 +216,8 @@ test('a move from the edge outwards is a zero-length segment at the edge', () =>
   const result = run('fd 100 fd 5 fd 7', { bounds });
   assert.equal(result.error, null);
   assert.deepEqual(result.segments.slice(1), [
-    { x1: 0, y1: 100, x2: 0, y2: 100 },
-    { x1: 0, y1: 100, x2: 0, y2: 100 },
+    { x1: 0, y1: 100, x2: 0, y2: 100, ...pen },
+    { x1: 0, y1: 100, x2: 0, y2: 100, ...pen },
   ]);
   assert.equal(result.turtle.y, 100);
 });
@@ -223,10 +228,10 @@ test('the square program draws four segments that close back at (0, 0)', () => {
   const result = run('fd 100 rt 90 fd 100 rt 90 fd 100 rt 90 fd 100');
   assert.equal(result.error, null);
   assert.deepEqual(result.segments, [
-    { x1: 0, y1: 0, x2: 0, y2: 100 },
-    { x1: 0, y1: 100, x2: 100, y2: 100 },
-    { x1: 100, y1: 100, x2: 100, y2: 0 },
-    { x1: 100, y1: 0, x2: 0, y2: 0 },
+    { x1: 0, y1: 0, x2: 0, y2: 100, ...pen },
+    { x1: 0, y1: 100, x2: 100, y2: 100, ...pen },
+    { x1: 100, y1: 100, x2: 100, y2: 0, ...pen },
+    { x1: 100, y1: 0, x2: 0, y2: 0, ...pen },
   ]);
   assert.deepEqual([result.turtle.x, result.turtle.y, result.turtle.heading], [0, 0, 270]);
 });
@@ -240,7 +245,7 @@ test('rt 90 fd 50 ends at (50, 0), lt 90 fd 50 at (-50, 0), bk 30 at (0, -30)', 
     const { error, turtle, segments } = run(program);
     assert.equal(error, null, program);
     assert.deepEqual([turtle.x, turtle.y], end, program);
-    assert.deepEqual(segments, [{ x1: 0, y1: 0, x2: end[0], y2: end[1] }], program);
+    assert.deepEqual(segments, [{ x1: 0, y1: 0, x2: end[0], y2: end[1], ...pen }], program);
   }
   assert.equal(run('bk 30').turtle.heading, 0, 'back does not turn the turtle');
   // Nor reset its heading: after rt 90 bk 30, fd 10 still goes east.
@@ -251,7 +256,7 @@ test('rt 90 fd 50 ends at (50, 0), lt 90 fd 50 at (-50, 0), bk 30 at (0, -30)', 
 test('negative inputs turn and move the other way', () => {
   assert.equal(run('rt -90').turtle.heading, 270);
   assert.equal(run('lt -90').turtle.heading, 90);
-  assert.deepEqual(run('bk -30').segments, [{ x1: 0, y1: 0, x2: 0, y2: 30 }]);
+  assert.deepEqual(run('bk -30').segments, [{ x1: 0, y1: 0, x2: 0, y2: 30, ...pen }]);
 });
 
 test('headings stay in [0, 360)', () => {
@@ -288,8 +293,8 @@ test('fd 50 home draws a line back to the origin and faces north', () => {
   const result = run('rt 90 fd 50 home');
   assert.equal(result.error, null);
   assert.deepEqual(result.segments, [
-    { x1: 0, y1: 0, x2: 50, y2: 0 },
-    { x1: 50, y1: 0, x2: 0, y2: 0 },
+    { x1: 0, y1: 0, x2: 50, y2: 0, ...pen },
+    { x1: 50, y1: 0, x2: 0, y2: 0, ...pen },
   ]);
   assert.deepEqual([result.turtle.x, result.turtle.y, result.turtle.heading], [0, 0, 0]);
 });
@@ -297,7 +302,7 @@ test('fd 50 home draws a line back to the origin and faces north', () => {
 test('home from a fenced edge draws straight back to the origin', () => {
   const result = run('fd 1000 rt 90 fd 1000 home', { bounds });
   assert.equal(result.error, null);
-  assert.deepEqual(result.segments[2], { x1: 150, y1: 100, x2: 0, y2: 0 });
+  assert.deepEqual(result.segments[2], { x1: 150, y1: 100, x2: 0, y2: 0, ...pen });
   assert.deepEqual([result.turtle.x, result.turtle.y, result.turtle.heading], [0, 0, 0]);
 });
 
@@ -310,7 +315,7 @@ test('fd 50 cs leaves no segments and the turtle at home', () => {
 
 test('after cs the program goes on drawing from home', () => {
   const result = run('fd 50 clearscreen rt 90 fd 20');
-  assert.deepEqual(result.segments, [{ x1: 0, y1: 0, x2: 20, y2: 0 }]);
+  assert.deepEqual(result.segments, [{ x1: 0, y1: 0, x2: 20, y2: 0, ...pen }]);
 });
 
 test('ht hides and st shows the turtle', () => {
@@ -323,7 +328,7 @@ test('ht hides and st shows the turtle', () => {
   assert.equal(run('ht ht').turtle.visible, false);
   assert.equal(run('ht st st').turtle.visible, true);
   assert.equal(run('ht cs').turtle.visible, false, 'cs does not show the turtle again');
-  assert.deepEqual(run('ht fd 10').segments, [{ x1: 0, y1: 0, x2: 0, y2: 10 }]);
+  assert.deepEqual(run('ht fd 10').segments, [{ x1: 0, y1: 0, x2: 0, y2: 10, ...pen }]);
 });
 
 test('home and cs keep the turtle hidden or shown, as it was', () => {
@@ -364,14 +369,14 @@ test('Hungarian names do the same, with and without accents', () => {
 test('a move past the right or left edge stops at the edge', () => {
   const right = run('rt 90 fd 1000', { bounds });
   assert.equal(right.error, null);
-  assert.deepEqual(right.segments, [{ x1: 0, y1: 0, x2: 150, y2: 0 }]);
+  assert.deepEqual(right.segments, [{ x1: 0, y1: 0, x2: 150, y2: 0, ...pen }]);
   assert.deepEqual([right.turtle.x, right.turtle.y], [150, 0]);
 
   const left = run('lt 90 fd 1000', { bounds });
-  assert.deepEqual(left.segments, [{ x1: 0, y1: 0, x2: -150, y2: 0 }]);
+  assert.deepEqual(left.segments, [{ x1: 0, y1: 0, x2: -150, y2: 0, ...pen }]);
 
   const back = run('rt 90 bk 1000', { bounds });
-  assert.deepEqual(back.segments, [{ x1: 0, y1: 0, x2: -150, y2: 0 }]);
+  assert.deepEqual(back.segments, [{ x1: 0, y1: 0, x2: -150, y2: 0, ...pen }]);
 });
 
 test('a diagonal move stops where it first hits an edge, along its heading', () => {
@@ -391,7 +396,7 @@ test('a diagonal move stops where it first hits an edge, along its heading', () 
 test('a move from a corner outwards stays in the corner', () => {
   const { error, turtle, segments } = run('fd 1000 rt 90 fd 1000 lt 45 fd 10', { bounds });
   assert.equal(error, null);
-  assert.deepEqual(segments.at(-1), { x1: 150, y1: 100, x2: 150, y2: 100 });
+  assert.deepEqual(segments.at(-1), { x1: 150, y1: 100, x2: 150, y2: 100, ...pen });
   assert.deepEqual([turtle.x, turtle.y], [150, 100]);
 });
 
@@ -438,11 +443,11 @@ test('a heading a hair off a cardinal moves exactly along the axis', () => {
   assert.equal(error, null);
   assert.ok(turtle.heading > 0 && turtle.heading < 1e-9, `heading is ${turtle.heading}`);
   assert.deepEqual(segments, [
-    { x1: 0, y1: 0, x2: 0, y2: 100 },
-    { x1: 0, y1: 100, x2: 100, y2: 100 },
-    { x1: 100, y1: 100, x2: 100, y2: 0 },
-    { x1: 100, y1: 0, x2: 0, y2: 0 },
-    { x1: 0, y1: 0, x2: 0, y2: 100 },
+    { x1: 0, y1: 0, x2: 0, y2: 100, ...pen },
+    { x1: 0, y1: 100, x2: 100, y2: 100, ...pen },
+    { x1: 100, y1: 100, x2: 100, y2: 0, ...pen },
+    { x1: 100, y1: 0, x2: 0, y2: 0, ...pen },
+    { x1: 0, y1: 0, x2: 0, y2: 100, ...pen },
   ]);
 });
 
@@ -469,7 +474,7 @@ test('a heading a hair off north from the top edge is a zero-length move, not a 
   const { turtle, segments } = run(`fd 1000 ${quarter} ${quarter} ${quarter} ${quarter} fd 40`, {
     bounds,
   });
-  assert.deepEqual(segments.at(-1), { x1: 0, y1: 100, x2: 0, y2: 100 });
+  assert.deepEqual(segments.at(-1), { x1: 0, y1: 100, x2: 0, y2: 100, ...pen });
   assert.deepEqual([turtle.x, turtle.y], [0, 100]);
 });
 
@@ -478,7 +483,7 @@ test('a heading clearly off a cardinal from the top edge points outwards', () =>
   for (const turn of ['rt 0.0000001', 'rt 90 lt 0.0000001', 'lt 90 rt 0.0000001']) {
     const { error, turtle, segments } = run(`fd 1000 ${turn} fd 40`, { bounds });
     assert.equal(error, null, turn);
-    assert.deepEqual(segments.at(-1), { x1: 0, y1: 100, x2: 0, y2: 100 }, turn);
+    assert.deepEqual(segments.at(-1), { x1: 0, y1: 100, x2: 0, y2: 100, ...pen }, turn);
     assert.deepEqual([turtle.x, turtle.y], [0, 100], turn);
   }
 });

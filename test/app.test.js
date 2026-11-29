@@ -255,6 +255,33 @@ test('the Run button draws the program at DPR 2 and says it is done', () => {
   for (const [x, y] of arrow.points) assert.ok(y <= tipY, `(${x}, ${y}) is not above the tip`);
 });
 
+test('each line is drawn with the colour and width of the pen it was drawn with', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page.editor.value = 'e 10 tsz "piros tv 5 e 10 tf e 10 tl tsz "KÉK e 10';
+  page.calls.length = 0;
+  page.run.dispatch('click');
+  assert.equal(page.status.textContent, 'Kész.');
+  // Each stroke of a line, before the turtle is drawn: the path it paints (everything since
+  // the last beginPath) and the pen in effect.
+  const strokes = [];
+  let pen = {};
+  let path = [];
+  for (const [name, ...args] of page.calls.slice(0, page.calls.findIndex(([n]) => n === 'translate'))) {
+    if (name === 'set' && (args[0] === 'strokeStyle' || args[0] === 'lineWidth')) pen = { ...pen, [args[0]]: args[1] };
+    if (name === 'beginPath') path = [];
+    if (name === 'moveTo' || name === 'lineTo') path.push([name, ...args]);
+    if (name === 'stroke') strokes.push({ path, ...pen });
+  }
+  // Written out, not taken from the colour table: black, then red, then blue, and the width
+  // set by `tv 5` stays 5 when the colour changes again.
+  assert.deepEqual(strokes, [
+    { path: [['moveTo', 0, 0], ['lineTo', 0, 10]], strokeStyle: '#2b2d42', lineWidth: 2 },
+    { path: [['moveTo', 0, 10], ['lineTo', 0, 20]], strokeStyle: '#e63946', lineWidth: 5 },
+    { path: [['moveTo', 0, 30], ['lineTo', 0, 40]], strokeStyle: '#1d4ed8', lineWidth: 5 },
+  ]);
+});
+
 // The turtle arrow in Logo coordinates (y up), from the drawing calls: the canvas is
 // already in Logo coordinates when the turtle is drawn (checked by the setTransform
 // assertion), then translate() and rotate() place the path. `tip` is the path point
@@ -837,6 +864,24 @@ test('the status line says its message again in the new language', () => {
   switchButton(page, 'hu').dispatch('click');
   assert.equal(page.status.textContent, "2. sor: I don't know how to foo.");
   assert.equal(page.status.classList.contains('error'), true);
+});
+
+test('an unknown colour lists the colour names in the UI language, again after a switch', () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  page.editor.value = 'e 10\ntsz "nemszín';
+  page.run.dispatch('click');
+  assert.equal(page.status.classList.contains('error'), true);
+  const hu = page.status.textContent;
+  assert.match(hu, /^2\. sor: /);
+  assert.match(hu, /nemszín/);
+  assert.match(hu, /fekete, fehér, .*piros/);
+  assert.doesNotMatch(hu, /\bred\b/);
+  switchButton(page, 'en').dispatch('click');
+  const en = page.status.textContent;
+  assert.match(en, /^Line 2: /);
+  assert.match(en, /black, white, .*red/);
+  assert.doesNotMatch(en, /piros/);
 });
 
 test('both keyword sets draw the same whatever the UI language', () => {

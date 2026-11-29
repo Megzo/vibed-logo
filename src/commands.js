@@ -4,15 +4,17 @@
 // Each entry:
 //   id       stable identifier (the main English name)
 //   names    { en: [...], hu: [...] }, the first name of each list is the main one
-//   inputs   [{ name: { en, hu }, type }], type is 'number' or 'list'; a literal list
-//            given to a 'list' input is an instruction list (see parser.js)
+//   inputs   [{ name: { en, hu }, type }], type is 'number', 'word' (a quoted word, "red)
+//            or 'list'; a literal list given to a 'list' input is an instruction list
+//            (see parser.js)
 //   outputs  true if the command reports a value (can be used as an input)
 //   doc      { en, hu }, one line each
 //   example  { en, hu }, a short program in each language that runs without errors
 //   run      (ctx, args) => value, ctx is { turtle, segments, bounds, repcounts, runList }
 
+import { colors } from './colors.js';
 import { LogoError } from './errors.js';
-import { back, clearScreen, forward, home, left, turn } from './turtle.js';
+import { back, clearScreen, forward, home, left, setPenSize, turn } from './turtle.js';
 
 export const commands = [
   {
@@ -160,6 +162,62 @@ export const commands = [
       return repcounts.at(-1);
     },
   },
+  {
+    id: 'penup',
+    names: { en: ['penup', 'pu'], hu: ['tollatfel', 'tf'] },
+    inputs: [],
+    outputs: false,
+    doc: {
+      en: 'Lifts the pen: the turtle moves without drawing.',
+      hu: 'Felemeli a tollat: a teknőc rajzolás nélkül mozog.',
+    },
+    example: { en: 'fd 50 pu fd 50 pd fd 50', hu: 'előre 50 tollatfel előre 50 tollatle előre 50' },
+    run: ({ turtle }) => {
+      turtle.penDown = false;
+    },
+  },
+  {
+    id: 'pendown',
+    names: { en: ['pendown', 'pd'], hu: ['tollatle', 'tl'] },
+    inputs: [],
+    outputs: false,
+    doc: {
+      en: 'Puts the pen down: the turtle draws again as it moves.',
+      hu: 'Leteszi a tollat: a teknőc újra rajzol, amikor mozog.',
+    },
+    example: { en: 'pu fd 50 pd fd 50', hu: 'tollatfel előre 50 tollatle előre 50' },
+    run: ({ turtle }) => {
+      turtle.penDown = true;
+    },
+  },
+  {
+    id: 'setpensize',
+    names: { en: ['setpensize'], hu: ['tollvastagság', 'tv'] },
+    inputs: [{ name: { en: 'size', hu: 'vastagság' }, type: 'number' }],
+    outputs: false,
+    doc: {
+      en: 'Sets how thick the lines are that the turtle draws from now on (bigger than 0).',
+      hu: 'Beállítja, milyen vastag vonalat húz ezután a teknőc (0-nál nagyobb szám).',
+    },
+    example: { en: 'setpensize 10 fd 100', hu: 'tollvastagság 10 előre 100' },
+    run: (ctx, [size]) => setPenSize(ctx, size),
+  },
+  {
+    id: 'setpencolor',
+    names: { en: ['setpencolor', 'setpc'], hu: ['tollszín', 'tsz'] },
+    inputs: [{ name: { en: 'colour', hu: 'szín' }, type: 'word' }],
+    outputs: false,
+    doc: {
+      en: 'Sets the colour of the lines the turtle draws from now on. For example: setpc "red',
+      hu: 'Beállítja, milyen színű vonalat húz ezután a teknőc. Például: tsz "piros',
+    },
+    example: { en: 'fd 50 setpc "red fd 50', hu: 'előre 50 tollszín "piros előre 50' },
+    run: ({ turtle }, [name]) => {
+      const color = colorByName.get(foldName(name));
+      if (!color) throw new LogoError('unknownColor', { color: name, colors: colorNames() });
+      turtle.penColor = color.css;
+    },
+  },
 ];
 
 // Names match case- and accent-insensitively: ELŐRE, elöre and elore are all előre.
@@ -173,6 +231,18 @@ for (const command of commands) {
     byName.set(foldName(name), command);
   }
 }
+
+// Colour names match like command names: PIROS and zold are piros and zöld.
+const colorByName = new Map();
+for (const color of colors) {
+  for (const name of Object.values(color.names)) colorByName.set(foldName(name), color);
+}
+// The valid names in each language, for the unknownColor error to list: new lists for each
+// error, so changing one error's params cannot change another's.
+const colorNames = () => ({
+  en: colors.map((color) => color.names.en),
+  hu: colors.map((color) => color.names.hu),
+});
 
 export function lookup(name) {
   return byName.get(foldName(name)) ?? null;

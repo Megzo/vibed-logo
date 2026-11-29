@@ -10,6 +10,9 @@ const messages = {
   wrongInputType: ({ name, value, expected }) =>
     `${name} needs a ${expected} as input, but got ${value}.`,
   numberTooBig: () => 'That number is too big for me.',
+  notPositive: ({ name, value }) => `${name} needs a number bigger than 0, but got ${value}.`,
+  unknownColor: ({ color, colors }) =>
+    `I don't know the colour "${color}". I know these colours: ${colors.en.join(', ')}.`,
   notAList: ({ name, value }) => `${name} needs a list in [ ] as input, but got ${value}.`,
   notInRepeat: ({ name }) => `${name} only works inside a loop.`,
   tooLong: () => 'This program runs too long, so I stopped it.',

@@ -3,8 +3,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { run } from '../src/interpreter.js';
+import { colors } from '../src/colors.js';
 import { tokenize } from '../src/lexer.js';
 import { parse } from '../src/parser.js';
+
+// The pen state every segment carries when the program does not change the pen: black, the
+// first colour, 2 steps wide.
+const pen = { color: colors[0].css, width: 2 };
 
 const near = (a, b) => Math.abs(a - b) < 1e-9;
 
@@ -114,7 +119,7 @@ test('repeat without a list is notAList', () => {
   const reported = run('fd 7 repeat 1 [repeat 4 repcount]');
   assert.equal(reported.error?.code, 'notAList');
   assert.deepEqual([reported.error.line, reported.error.col], [1, 25]);
-  assert.deepEqual(reported.segments, [{ x1: 0, y1: 0, x2: 0, y2: 7 }]);
+  assert.deepEqual(reported.segments, [{ x1: 0, y1: 0, x2: 0, y2: 7, ...pen }]);
 
   assert.equal(run('repeat 4').error.code, 'notEnoughInputs');
   assert.equal(run('repeat [fd 1] [fd 1]').error.code, 'wrongInputType');

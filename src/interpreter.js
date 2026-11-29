@@ -5,8 +5,10 @@
 // `maxSteps` is the step budget: a program that makes more primitive calls than this stops
 // with a tooLong error, keeping what it drew, so an endless loop cannot freeze the page.
 //
-// Values: numbers are JS numbers, lists are arrays of their items (nested lists are
-// arrays too). A command runs an instruction list it was given with ctx.runList(list).
+// Values: numbers are JS numbers, quoted words strings without their quote, lists are
+// arrays of their items (nested lists are arrays too; a quoted word in a list keeps its
+// quote, as in UCBLogo). A command runs an instruction list it was given with
+// ctx.runList(list).
 
 import { LogoError } from './errors.js';
 import { tokenize } from './lexer.js';
@@ -16,17 +18,23 @@ import { createTurtle } from './turtle.js';
 // Each input type: how to recognise a value of it, and the error code for one that is not.
 const inputTypes = {
   number: { check: (value) => typeof value === 'number', code: 'wrongInputType' },
+  word: { check: (value) => typeof value === 'string', code: 'wrongInputType' },
   list: { check: (value) => Array.isArray(value), code: 'notAList' },
 };
 
+// A value as the user would write it: a word with its quote, a list in [ ].
 function formatValue(value) {
-  if (Array.isArray(value)) return `[${value.map(formatValue).join(' ')}]`;
+  return typeof value === 'string' ? `"${value}` : formatItem(value);
+}
+function formatItem(value) {
+  if (Array.isArray(value)) return `[${value.map(formatItem).join(' ')}]`;
   return String(value);
 }
 
 function evaluate(node, ctx) {
   switch (node.type) {
     case 'number':
+    case 'quoted':
       return node.value;
     case 'list': {
       // A list is built once per run and the same value reused each time it is reached, so
@@ -34,7 +42,10 @@ function evaluate(node, ctx) {
       // changed, so sharing the value is safe.
       let value = ctx.lists.get(node);
       if (!value) {
-        value = node.items.map((item) => (item.type === 'list' ? evaluate(item, ctx) : item.value));
+        value = node.items.map((item) => {
+          if (item.type === 'list') return evaluate(item, ctx);
+          return item.type === 'quoted' ? `"${item.value}` : item.value;
+        });
         if (node.body) ctx.bodies.set(value, node.body);
         ctx.lists.set(node, value);
       }

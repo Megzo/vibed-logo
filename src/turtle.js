@@ -1,10 +1,27 @@
 // Turtle state in Logo coordinates: origin in the centre, y grows upwards, heading 0 is
 // north and grows clockwise, in degrees. One step is one CSS pixel.
 
+import { colors } from './colors.js';
 import { LogoError } from './errors.js';
 
+// The pen: with it down (`penDown`) a move draws a segment, with it up the turtle only
+// moves. `penColor` is the CSS colour of the lines it draws (black, the first of
+// colors.js, to start with) and `penSize` their width, in steps.
 export function createTurtle() {
-  return { x: 0, y: 0, heading: 0, visible: true };
+  return { x: 0, y: 0, heading: 0, visible: true, penDown: true, penColor: colors[0].css, penSize: 2 };
+}
+
+// Records the line a move draws, if the pen is down, with the pen's colour and width at the
+// time: `color` and `width` on the segment.
+function draw({ turtle, segments }, x1, y1, x2, y2) {
+  if (turtle.penDown) segments.push({ x1, y1, x2, y2, color: turtle.penColor, width: turtle.penSize });
+}
+
+// Sets the width of the lines drawn from now on: a positive, finite number of steps.
+export function setPenSize({ turtle }, size) {
+  checkFinite(size);
+  if (!(size > 0)) throw new LogoError('notPositive', { value: size });
+  turtle.penSize = size;
 }
 
 // Floating-point tolerance. Turns are plain arithmetic, so a heading or a position can be
@@ -73,7 +90,8 @@ export function forward(ctx, distance) {
 
 // The move itself. `input` is the distance as the user wrote it, for the error message:
 // back moves by -input.
-function move({ turtle, segments, bounds }, distance, input) {
+function move(ctx, distance, input) {
+  const { turtle, bounds } = ctx;
   // Moving backwards is moving forwards in the opposite direction.
   const sign = distance < 0 ? -1 : 1;
   const [ux, uy] = direction(turtle.heading).map((u) => sign * u);
@@ -98,7 +116,7 @@ function move({ turtle, segments, bounds }, distance, input) {
   if (!Number.isFinite(x2) || !Number.isFinite(y2)) {
     throw new LogoError('numberTooBig', { value: input });
   }
-  segments.push({ x1, y1, x2, y2 });
+  draw(ctx, x1, y1, x2, y2);
   turtle.x = x2;
   turtle.y = y2;
 }
@@ -129,13 +147,14 @@ export function left(ctx, degrees) {
 // Sends the turtle home: straight back to (0, 0), drawing a line there, facing north (as
 // UCBLogo's HOME, which is SETPOS [0 0] SETHEADING 0). Home is inside any fence, so the
 // line never crosses it.
-export function home({ turtle, segments }) {
-  segments.push({ x1: turtle.x, y1: turtle.y, x2: 0, y2: 0 });
+export function home(ctx) {
+  const { turtle } = ctx;
+  draw(ctx, turtle.x, turtle.y, 0, 0);
   Object.assign(turtle, { x: 0, y: 0, heading: 0 });
 }
 
 // Erases the drawing and sends the turtle home without drawing (UCBLogo's CLEARSCREEN,
-// HOME and CLEAN together). Whether the turtle is shown does not change.
+// HOME and CLEAN together). Whether the turtle is shown and the pen do not change.
 export function clearScreen({ turtle, segments }) {
   segments.length = 0;
   Object.assign(turtle, { x: 0, y: 0, heading: 0 });
