@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { init } from '../src/app.js';
 import { commands } from '../src/commands.js';
-import { languages, strings } from '../src/i18n.js';
+import { languages, strings, translate } from '../src/i18n.js';
 import { run } from '../src/interpreter.js';
 import { seededRandom } from '../src/random.js';
 
@@ -46,9 +46,35 @@ function fakeStorage(items = {}) {
   };
 }
 
+// Timers that run only when the test says so: `advance(ms)` runs every timer due by then.
+function fakeTimers() {
+  let now = 0;
+  let next = 1;
+  const pending = new Map();
+  return {
+    pending,
+    setTimeout(callback, delay = 0) {
+      pending.set(next, { callback, at: now + delay });
+      return next++;
+    },
+    clearTimeout(id) {
+      pending.delete(id);
+    },
+    advance(ms) {
+      now += ms;
+      for (const [id, { callback, at }] of [...pending]) {
+        if (at <= now) {
+          pending.delete(id);
+          callback();
+        }
+      }
+    },
+  };
+}
+
 // The shipped index.html as a fake DOM: an element for every start tag with an id or a
 // UI-string or language marker, with its attributes, in markup order.
-function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage = fakeStorage() } = {}) {
+function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage = fakeStorage(), rawLineEndings = false } = {}) {
   const html = shippedHtml();
   const calls = [];
   const document = {
@@ -86,8 +112,10 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
           },
           ...init,
         };
-        for (const listener of this.listeners[type] ?? []) listener(event);
-        for (const listener of document.listeners[type] ?? []) listener(event);
+        // What the listeners returned: a test may await the promises of async ones.
+        event.results = [];
+        for (const listener of this.listeners[type] ?? []) event.results.push(listener(event));
+        for (const listener of document.listeners[type] ?? []) event.results.push(listener(event));
         return event;
       },
       ...props,
@@ -104,8 +132,18 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
 
   const classes = new Set();
   if (byId.editor) {
+    // Like a browser's textarea, the value keeps every line ending as LF: a CRLF or a CR
+    // set into it reads back as LF. With `rawLineEndings` it keeps them as set, so a test
+    // can check that the page itself handles CRLF and CR.
+    let value = '';
+    Object.defineProperty(byId.editor, 'value', {
+      get: () => value,
+      set: (text) => {
+        value = rawLineEndings ? String(text) : String(text).replace(/\r\n?/g, '\n');
+      },
+    });
+    byId.editor.value = editorText;
     Object.assign(byId.editor, {
-      value: editorText,
       selectionStart: 0,
       selectionEnd: 0,
       setSelectionRange(start, end) {
@@ -139,12 +177,67 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     return wired.filter((el) => names.some((name) => name in el.attrs));
   };
 
+  // The page's timers only run when a test calls timers.advance(ms).
+  const timers = fakeTimers();
+  // Every link the page made with document.createElement('a'), and the object URLs it made
+  // and revoked: a Save clicks a link to a blob.
+  const links = [];
+  const blobs = new Map();
+  let nextBlob = 1;
+  document.visibilityState = 'visible';
+  document.createElement = (tag) => {
+    assert.equal(tag, 'a', 'the page only makes links');
+    const link = element({ tag, clicks: 0, href: '', download: '' });
+    link.click = function click() {
+      this.clicks++;
+    };
+    links.push(link);
+    return link;
+  };
+  if (byId['open-file']) {
+    Object.assign(byId['open-file'], {
+      value: '',
+      files: [],
+      clicks: 0,
+      click() {
+        this.clicks++;
+      },
+    });
+  }
+
   const observers = [];
   // Every media query asked for, with its 'change' listeners and whether they are once-only.
   const mediaQueries = [];
   const window = {
     devicePixelRatio: dpr,
     localStorage: storage,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
+    // Every question the page asked with confirm(), answered with `confirmAnswer`.
+    confirms: [],
+    confirmAnswer: true,
+    confirm(message) {
+      this.confirms.push(message);
+      return this.confirmAnswer;
+    },
+    listeners: {},
+    addEventListener(type, listener) {
+      (this.listeners[type] ??= []).push(listener);
+    },
+    dispatch(type, init = {}) {
+      for (const listener of this.listeners[type] ?? []) listener({ type, ...init });
+    },
+    Blob,
+    URL: {
+      createObjectURL(blob) {
+        const url = `blob:fake/${nextBlob++}`;
+        blobs.set(url, blob);
+        return url;
+      },
+      revokeObjectURL(url) {
+        blobs.delete(url);
+      },
+    },
     matchMedia(query) {
       const mql = {
         media: query,
@@ -176,7 +269,7 @@ function fakePage({ editorText = '', dpr = 2, width = 300, height = 200, storage
     },
   };
 
-  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries };
+  return { document, window, body, ...byId, html, tags, wired, storage, calls, observers, mediaQueries, timers, links, blobs };
 }
 
 // The markup as the page shows it now: every wired element with its current attributes,
@@ -344,7 +437,8 @@ test('an error is shown in the status line with its line number, and cleared by 
 });
 
 test('clicking an error, or Enter on it, selects its line in the editor', () => {
-  const page = fakePage();
+  // The editor keeps CRLF and CR as set, so the selection must count them itself.
+  const page = fakePage({ rawLineEndings: true });
   init(page.document, page.window);
   const selected = () => page.editor.value.slice(page.editor.selectionStart, page.editor.selectionEnd);
   // Lines end with LF, CRLF or CR, as the lexer counts them.
@@ -357,6 +451,7 @@ test('clicking an error, or Enter on it, selects its line in the editor', () => 
     page.document.activeElement = null;
     page.status.dispatch('click');
     assert.equal(page.document.activeElement, page.editor, program);
+    assert.equal(page.editor.value, program, 'the line endings are kept as set');
     assert.equal(selected(), program.endsWith('[1') ? 'fd [1' : 'foo 5', JSON.stringify(program));
   }
   // The last line, and Enter on the status line.
@@ -757,10 +852,15 @@ test('the shipped index.html links files that exist and its entry script wires u
   for (const path of imports) assert.ok(exists(path), `module ${path} exists`);
 
   // The elements the page looks up must be in the markup, each of the right kind.
-  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas' };
+  const kinds = { editor: 'textarea', run: 'button', canvas: 'canvas', open: 'button', save: 'button', 'open-file': 'input' };
   for (const [id, tag] of Object.entries(kinds)) {
     assert.equal(tagWithId(html, id), tag, `#${id} is a <${tag}>`);
   }
+  // Open's chooser is a file input, offering the files Open takes.
+  const fileInput = attributes(html.match(/<input\b[^>]*\bid="open-file"[^>]*>/)[0]);
+  assert.equal(fileInput.type, 'file', '#open-file is a file input');
+  const accepted = (fileInput.accept ?? '').split(',').map((type) => type.trim().toLowerCase());
+  for (const ending of ['.logo', '.txt']) assert.ok(accepted.includes(ending), `#open-file accepts ${ending} files`);
   const ids = new Set([...html.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => id));
   const page = fakePage();
   const lookedUp = [];
@@ -783,7 +883,7 @@ test('the shipped index.html links files that exist and its entry script wires u
     delete globalThis.window;
   }
 
-  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'output', 'run', 'status']);
+  assert.deepEqual([...lookedUp].sort(), ['canvas', 'editor', 'open', 'open-file', 'output', 'run', 'save', 'status']);
   assert.equal(page.editor.value, commands[0].example.hu, 'the entry script ran init');
   page.run.dispatch('click');
   assert.equal(page.status.textContent, 'Kész.');
@@ -1245,4 +1345,561 @@ test('on a narrow screen the editor keeps at least four lines, and the output pa
   const editorRow = rows.match(/^(max\([^)]*\)|\S+)/)?.[1] ?? '';
   const rowMin = Math.max(...[...editorRow.matchAll(/(\d*\.?\d+)px/g)].map((m) => Number(m[1])));
   assert.ok(rowMin >= paneMin, `the narrow editor row (${editorRow}) holds the editor pane (${Math.ceil(paneMin)}px)`);
+});
+
+// Types `text` into the editor: its new value, and the input event the browser fires.
+function type(page, text) {
+  page.editor.value = text;
+  page.editor.dispatch('input');
+}
+
+// The program kept in the page's localStorage, or undefined.
+const storedProgram = (page) => page.storage.items['vibedLogo.program'];
+
+test('the program is saved as the child types, once they pause, and is back after a reload', () => {
+  const storage = fakeStorage();
+  const page = fakePage({ storage });
+  init(page.document, page.window);
+  const program = 'tanuld négyzet\n  ismételd 4 [előre 50 jobbra 90]\nvége\nnégyzet ; ŐŰ őű';
+  // The typing pauses for less than the delay (500 ms) between key presses: nothing yet.
+  type(page, 'tanuld');
+  page.timers.advance(300);
+  assert.equal(storedProgram(page), undefined, 'not stored at every key press');
+  type(page, program);
+  page.timers.advance(300);
+  assert.equal(storedProgram(page), undefined, 'a new key press starts the wait again');
+  page.timers.advance(199);
+  assert.equal(storedProgram(page), undefined, 'not stored before the typing pauses for 500 ms');
+  page.timers.advance(1);
+  assert.equal(storedProgram(page), program);
+
+  const reloaded = fakePage({ storage });
+  init(reloaded.document, reloaded.window);
+  assert.equal(reloaded.editor.value, program);
+});
+
+test('a program typed just before the page is left is saved then, without waiting', () => {
+  for (const leave of [
+    (page) => page.window.dispatch('pagehide'),
+    (page) => {
+      page.document.visibilityState = 'hidden';
+      for (const listener of page.document.listeners.visibilitychange ?? []) listener({ type: 'visibilitychange' });
+    },
+  ]) {
+    const page = fakePage();
+    init(page.document, page.window);
+    type(page, 'előre 42');
+    leave(page);
+    assert.equal(storedProgram(page), 'előre 42');
+  }
+  // Coming back to the page (visible again) stores nothing new.
+  const page = fakePage();
+  init(page.document, page.window);
+  for (const listener of page.document.listeners.visibilitychange ?? []) listener({ type: 'visibilitychange' });
+  page.window.dispatch('pagehide');
+  assert.equal(storedProgram(page), undefined);
+});
+
+test('the welcome example is not saved: unedited, it follows the UI language after a reload', () => {
+  const storage = fakeStorage();
+  const page = fakePage({ storage });
+  init(page.document, page.window);
+  assert.equal(page.editor.value, commands[0].example.hu);
+  switchButton(page, 'en').dispatch('click');
+  page.run.dispatch('click');
+  page.timers.advance(2000);
+  page.window.dispatch('pagehide');
+  assert.equal(storedProgram(page), undefined, 'loading, switching and running store no program');
+  assert.equal(page.editor.value, commands[0].example.hu, 'the switch does not touch the editor');
+
+  const reloaded = fakePage({ storage });
+  init(reloaded.document, reloaded.window);
+  assert.equal(reloaded.editor.value, commands[0].example.en);
+});
+
+test("an edited program is kept across a language switch and a reload, in the child's own words", () => {
+  const storage = fakeStorage({ 'vibedLogo.language': 'en' });
+  const page = fakePage({ storage });
+  init(page.document, page.window);
+  type(page, `${commands[0].example.en}\nelőre 5`);
+  switchButton(page, 'hu').dispatch('click');
+  page.timers.advance(2000);
+
+  const reloaded = fakePage({ storage });
+  init(reloaded.document, reloaded.window);
+  assert.equal(reloaded.document.documentElement.lang, 'hu');
+  assert.equal(reloaded.editor.value, `${commands[0].example.en}\nelőre 5`);
+  assert.equal(reloaded.status.textContent, strings.hu.hint);
+});
+
+test('an emptied editor stays empty after a reload, and so does an empty file opened', async () => {
+  const storage = fakeStorage({ 'vibedLogo.program': 'fd 10' });
+  const page = fakePage({ storage });
+  init(page.document, page.window);
+  assert.equal(page.editor.value, 'fd 10');
+  type(page, '');
+  page.timers.advance(2000);
+  assert.equal(storedProgram(page), '');
+  const reloaded = fakePage({ storage });
+  init(reloaded.document, reloaded.window);
+  assert.equal(reloaded.editor.value, '', 'not the welcome example');
+
+  // A file of only white space is opened as it is, and stays after a reload too.
+  await open(reloaded, new File(['  \n'], 'üres.logo'));
+  assert.equal(reloaded.editor.value, '  \n');
+  const again = fakePage({ storage });
+  init(again.document, again.window);
+  assert.equal(again.editor.value, '  \n');
+});
+
+test('a program the browser already put in the editor wins over the saved one', () => {
+  const page = fakePage({ editorText: 'fd 5', storage: fakeStorage({ 'vibedLogo.program': 'fd 10' }) });
+  init(page.document, page.window);
+  assert.equal(page.editor.value, 'fd 5');
+});
+
+test('without a usable localStorage the page still works and typing does not throw', () => {
+  const broken = {
+    getItem() {
+      throw new Error('SecurityError');
+    },
+    setItem() {
+      throw new Error('QuotaExceededError');
+    },
+  };
+  for (const storage of [broken, undefined]) {
+    const page = fakePage();
+    page.window.localStorage = storage;
+    init(page.document, page.window);
+    assert.equal(page.editor.value, commands[0].example.hu);
+    type(page, 'előre 10');
+    page.timers.advance(2000);
+    page.window.dispatch('pagehide');
+    page.run.dispatch('click');
+    assert.equal(page.status.textContent, 'Kész.');
+  }
+});
+
+test('when the program cannot be saved in the browser, the child is told once to save a file', async () => {
+  // A storage that is full until the test makes room.
+  let full = true;
+  const items = {};
+  const storage = {
+    items,
+    getItem: (key) => (key in items ? items[key] : null),
+    setItem(key, value) {
+      if (full) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      items[key] = String(value);
+    },
+  };
+  const page = fakePage({ storage });
+  init(page.document, page.window);
+  type(page, 'fd 1');
+  assert.equal(page.status.textContent, strings.hu.hint, 'not before the save is tried');
+  page.timers.advance(500);
+  assert.equal(page.status.textContent, strings.hu.autosaveFailed);
+  assert.equal(page.status.classList.contains('error'), true);
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.status.textContent, strings.en.autosaveFailed);
+
+  // Said once: another failing save, typed or on leaving the page, does not say it again.
+  page.run.dispatch('click');
+  type(page, 'fd 2');
+  page.timers.advance(500);
+  type(page, 'fd 3');
+  page.window.dispatch('pagehide');
+  assert.equal(page.status.textContent, strings.en.done);
+
+  // Once a save works again, the next failing one is said again.
+  full = false;
+  type(page, 'fd 4');
+  page.timers.advance(500);
+  assert.equal(storedProgram(page), 'fd 4');
+  assert.equal(page.status.textContent, strings.en.done, 'a working save says nothing');
+  full = true;
+  type(page, 'fd 5');
+  page.timers.advance(500);
+  assert.equal(page.status.textContent, strings.en.autosaveFailed);
+
+  // An opened file that cannot be saved in the browser says so too.
+  full = false;
+  type(page, 'fd 6');
+  page.timers.advance(500);
+  full = true;
+  await open(page, new File(['előre 10'], 'csiga.logo'));
+  assert.equal(page.editor.value, 'előre 10');
+  assert.equal(page.status.textContent, strings.en.autosaveFailed);
+  assert.notEqual(strings.hu.autosaveFailed, strings.en.autosaveFailed);
+  assert.match(strings.hu.autosaveFailed, /\.logo/);
+  assert.match(strings.en.autosaveFailed, /\.logo/);
+});
+
+test('the save-failed warning goes away once a save works again, unless another message replaced it', () => {
+  let full = true;
+  const items = {};
+  const storage = {
+    items,
+    getItem: (key) => (key in items ? items[key] : null),
+    setItem(key, value) {
+      if (full) throw new DOMException('The quota has been exceeded.', 'QuotaExceededError');
+      items[key] = String(value);
+    },
+  };
+  const page = fakePage({ storage });
+  init(page.document, page.window);
+  type(page, 'fd 1');
+  page.timers.advance(500);
+  assert.equal(page.status.textContent, strings.hu.autosaveFailed);
+  full = false;
+  type(page, 'fd 2');
+  page.timers.advance(500);
+  assert.equal(storedProgram(page), 'fd 2');
+  assert.equal(page.status.textContent, strings.hu.hint, 'the warning is gone');
+  assert.equal(page.status.classList.contains('error'), false);
+
+  // A newer message stays when a save works again.
+  full = true;
+  type(page, 'fd 3');
+  page.timers.advance(500);
+  assert.equal(page.status.textContent, strings.hu.autosaveFailed);
+  type(page, 'fd 10\nfoo 5');
+  page.run.dispatch('click');
+  const error = page.status.textContent;
+  full = false;
+  page.timers.advance(500);
+  assert.equal(storedProgram(page), 'fd 10\nfoo 5');
+  assert.equal(page.status.textContent, error);
+  assert.equal(page.status.classList.contains('error'), true);
+});
+
+// Clicks Save: the one link the page made for it, its file name and its blob.
+function save(page) {
+  const before = page.links.length;
+  page.save.dispatch('click');
+  assert.equal(page.links.length, before + 1, 'Save makes one link');
+  const link = page.links.at(-1);
+  assert.equal(link.clicks, 1, 'and clicks it');
+  const blob = page.blobs.get(link.href);
+  assert.ok(blob, 'the link is to a blob');
+  return { name: link.download, blob };
+}
+
+// Chooses `file` (a File, or anything with a name and an arrayBuffer() method) with the Open
+// button and its file chooser: a promise of the page having read it.
+function choose(page, file) {
+  const clicks = page['open-file'].clicks;
+  page.open.dispatch('click');
+  assert.equal(page['open-file'].clicks, clicks + 1, 'Open shows the file chooser');
+  page['open-file'].files = [file];
+  page['open-file'].value = `C:\\fakepath\\${file.name}`;
+  return Promise.all(page['open-file'].dispatch('change').results);
+}
+
+// Opens `file` and waits until the page has read it.
+async function open(page, file) {
+  await choose(page, file);
+}
+
+// A file named `name` that is read only when the test calls `finish()`: a slow disk or a
+// big file, read while the child goes on.
+function slowFile(name, text) {
+  let finish;
+  const read = new Promise((resolve) => {
+    finish = () => resolve(new TextEncoder().encode(text).buffer);
+  });
+  return { file: { name, arrayBuffer: () => read }, finish };
+}
+
+test('Save downloads the program as a UTF-8 .logo file', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  type(page, 'ismételd 4 [előre 50 jobbra 90] ; ŐŰ őű 🐢');
+  const { name, blob } = save(page);
+  assert.equal(name, `${strings.hu.defaultName}.logo`);
+  assert.equal(blob.type, 'text/plain;charset=utf-8');
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  assert.deepEqual(bytes, new TextEncoder().encode('ismételd 4 [előre 50 jobbra 90] ; ŐŰ őű 🐢'));
+  // The blob's URL is let go of once the download has started.
+  page.timers.advance(60000);
+  assert.equal(page.blobs.size, 0);
+  // The default name is in the UI language.
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(save(page).name, `${strings.en.defaultName}.logo`);
+});
+
+test('Open loads a .logo or .txt file into the editor, saves it and names the next Save', async () => {
+  const storage = fakeStorage();
+  const page = fakePage({ storage });
+  init(page.document, page.window);
+  const program = 'tanuld csillag\n  ismételd 5 [előre 100 jobbra 144]\nvége\ncsillag';
+  await open(page, new File([program], 'csillag.logo'));
+  assert.equal(page.editor.value, program);
+  assert.equal(storedProgram(page), program, 'saved at once');
+  assert.equal(page.status.textContent, translate('hu', 'opened', { name: 'csillag.logo' }));
+  assert.equal(page.status.classList.contains('error'), false);
+  assert.equal(page['open-file'].value, '', 'the same file can be opened again');
+  assert.equal(save(page).name, 'csillag.logo');
+
+  // A .txt file, with a byte order mark: the program without it, saved as a .logo file.
+  await open(page, new File(['\uFEFFelőre 10'], 'Virág.TXT'));
+  assert.equal(page.editor.value, 'előre 10');
+  assert.equal(save(page).name, 'Virág.logo');
+
+  const reloaded = fakePage({ storage });
+  init(reloaded.document, reloaded.window);
+  assert.equal(reloaded.editor.value, 'előre 10');
+});
+
+test('a saved file opens back to the same program, Hungarian letters and line breaks included', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const program = 'tanuld négyzet :oldal\n  ismételd 4 [előre :oldal jobbra 90]\n\nvége\nnégyzet 50 ; áéíóöőúüű ÁÉÍÓÖŐÚÜŰ';
+  type(page, program);
+  const { name, blob } = save(page);
+  type(page, 'fd 1');
+  await open(page, new File([blob], name));
+  assert.equal(page.editor.value, program);
+});
+
+test('a file with CRLF or CR line endings opens with LF, as the editor keeps it, and Open over it does not ask', async () => {
+  for (const program of ['előre 10\r\njobbra 90\r\n', 'előre 10\rjobbra 90\r']) {
+    const storage = fakeStorage();
+    const page = fakePage({ storage });
+    init(page.document, page.window);
+    await open(page, new File([program], 'windows.logo'));
+    assert.equal(page.editor.value, 'előre 10\njobbra 90\n');
+    assert.equal(storedProgram(page), 'előre 10\njobbra 90\n', 'saved as the editor holds it');
+    page.window.confirmAnswer = false;
+    await open(page, new File(['hátra 5'], 'másik.logo'));
+    assert.deepEqual(page.window.confirms, [], JSON.stringify(program));
+    assert.equal(page.editor.value, 'hátra 5');
+  }
+});
+
+test('Open refuses a file that is not .logo or .txt, and says so if a file cannot be read', async () => {
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 10' }) });
+  init(page.document, page.window);
+  await open(page, new File(['not a program'], 'kép.png'));
+  assert.equal(page.editor.value, 'fd 10');
+  assert.equal(storedProgram(page), 'fd 10');
+  assert.equal(page.status.textContent, translate('hu', 'openWrongType', { name: 'kép.png' }));
+  assert.equal(page.status.classList.contains('error'), true);
+  assert.equal(page.status.getAttribute('tabindex'), null, 'the message has no line to select');
+
+  const unreadable = { name: 'elveszett.logo', arrayBuffer: () => Promise.reject(new Error('NotReadableError')) };
+  await open(page, unreadable);
+  assert.equal(page.editor.value, 'fd 10');
+  assert.equal(page.status.textContent, translate('hu', 'openFailed', { name: 'elveszett.logo' }));
+  assert.equal(page.status.classList.contains('error'), true);
+  // Said again in the new language after a switch, like every status message.
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.status.textContent, translate('en', 'openFailed', { name: 'elveszett.logo' }));
+
+  // UTF-16 without a byte order mark decodes as UTF-8 with NUL characters: not text.
+  page.status.textContent = '';
+  await open(page, new File([Buffer.from('hátra 5', 'utf16le')], 'jegyzettömb.txt'));
+  assert.equal(page.editor.value, 'fd 10', 'the draft is kept');
+  page.timers.advance(2000);
+  assert.equal(storedProgram(page), 'fd 10', 'and so is its stored copy');
+  assert.equal(page.status.textContent, translate('en', 'openNotText', { name: 'jegyzettömb.txt' }));
+  assert.equal(page.status.classList.contains('error'), true);
+
+  // Closing the file chooser without a file changes nothing.
+  page['open-file'].files = [];
+  await Promise.all(page['open-file'].dispatch('change').results);
+  assert.equal(page.editor.value, 'fd 10');
+});
+
+test('Open reads a .txt file saved in UTF-16, in either byte order', async () => {
+  const program = 'ismételd 4 [előre 50 jobbra 90] ; ŐŰ őű\n';
+  for (const swap of [false, true]) {
+    const bytes = Buffer.from(`\uFEFF${program}`, 'utf16le');
+    if (swap) bytes.swap16();
+    const page = fakePage();
+    init(page.document, page.window);
+    await open(page, new File([bytes], 'jegyzettömb.txt'));
+    assert.equal(page.editor.value, program, swap ? 'big-endian' : 'little-endian');
+    assert.equal(storedProgram(page), program);
+  }
+});
+
+test('Open refuses a file that is not UTF-8 text, keeping the program, and says why', async () => {
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 10' }) });
+  init(page.document, page.window);
+  // "előre" in Latin-2 (ISO 8859-2): ő is the byte 0xF5, never valid in UTF-8.
+  await open(page, new File([new Uint8Array([0x65, 0x6c, 0xf5, 0x72, 0x65])], 'régi.txt'));
+  assert.equal(page.editor.value, 'fd 10');
+  assert.equal(storedProgram(page), 'fd 10');
+  assert.equal(page.status.textContent, translate('hu', 'openNotText', { name: 'régi.txt' }));
+  assert.equal(page.status.classList.contains('error'), true);
+  switchButton(page, 'en').dispatch('click');
+  assert.equal(page.status.textContent, translate('en', 'openNotText', { name: 'régi.txt' }));
+  assert.notEqual(strings.en.openNotText, undefined);
+  assert.notEqual(strings.hu.openNotText, strings.en.openNotText);
+});
+
+test('Open asks before replacing a program not kept in a file, and keeps it if the child says no', async () => {
+  for (const answer of [false, true]) {
+    // A program from an earlier visit, kept only in localStorage, and an edit of it.
+    const storage = fakeStorage({ 'vibedLogo.program': 'fd 77' });
+    const page = fakePage({ storage });
+    init(page.document, page.window);
+    type(page, 'fd 77\nrt 90');
+    page.timers.advance(2000);
+    page.window.confirmAnswer = answer;
+    await open(page, new File(['előre 10'], 'csiga.logo'));
+    assert.deepEqual(page.window.confirms, [translate('hu', 'openReplace', { name: 'csiga.logo' })]);
+    if (answer) {
+      assert.equal(page.editor.value, 'előre 10');
+      assert.equal(storedProgram(page), 'előre 10');
+      assert.equal(page.status.textContent, translate('hu', 'opened', { name: 'csiga.logo' }));
+    } else {
+      assert.equal(page.editor.value, 'fd 77\nrt 90', 'no: the program stays');
+      page.timers.advance(2000);
+      page.window.dispatch('pagehide');
+      assert.equal(storedProgram(page), 'fd 77\nrt 90', 'no: its saved copy stays');
+      assert.notEqual(page.status.textContent, translate('hu', 'opened', { name: 'csiga.logo' }));
+      assert.equal(save(page).name, `${strings.hu.defaultName}.logo`, 'no: the file does not name the next Save');
+    }
+  }
+  // A program loaded from localStorage, unedited, is not in a file either.
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.program': 'fd 77' }) });
+  init(page.document, page.window);
+  await open(page, new File(['előre 10'], 'csiga.logo'));
+  assert.equal(page.window.confirms.length, 1);
+  // The question is in the UI language.
+  switchButton(page, 'en').dispatch('click');
+  type(page, 'fd 1');
+  await open(page, new File(['előre 10'], 'csiga.logo'));
+  assert.equal(page.window.confirms[1], translate('en', 'openReplace', { name: 'csiga.logo' }));
+});
+
+test('Open does not ask over the welcome example, an empty editor, or a program just opened', async () => {
+  const opens = [
+    // The welcome example, in the UI language and after a switch to the other one.
+    async (page) => {},
+    async (page) => switchButton(page, 'en').dispatch('click'),
+    // An empty editor, or one of only white space.
+    async (page) => type(page, ''),
+    async (page) => type(page, ' \n\t'),
+    // A program just opened from a file.
+    async (page) => {
+      type(page, 'fd 1');
+      await open(page, new File(['előre 10'], 'első.logo'));
+      assert.equal(page.window.confirms.length, 1);
+      page.window.confirms.length = 0;
+    },
+  ];
+  for (const [i, before] of opens.entries()) {
+    const page = fakePage();
+    init(page.document, page.window);
+    await before(page);
+    page.window.confirmAnswer = false;
+    await open(page, new File(['előre 20'], 'második.logo'));
+    assert.deepEqual(page.window.confirms, [], `case ${i}: nothing asked`);
+    assert.equal(page.editor.value, 'előre 20', `case ${i}: opened`);
+  }
+  // The welcome example of a page loaded in English.
+  const page = fakePage({ storage: fakeStorage({ 'vibedLogo.language': 'en' }) });
+  init(page.document, page.window);
+  page.window.confirmAnswer = false;
+  await open(page, new File(['előre 20'], 'második.logo'));
+  assert.deepEqual(page.window.confirms, []);
+  // Once edited after the Open, it asks again.
+  type(page, 'előre 20\nfd 3');
+  await open(page, new File(['előre 30'], 'harmadik.logo'));
+  assert.equal(page.window.confirms.length, 1);
+  assert.equal(page.editor.value, 'előre 20\nfd 3');
+});
+
+test('after Save, Open over the same program still asks: the download may have been cancelled', async () => {
+  for (const before of [
+    (page) => type(page, 'fd 1'),
+    // A program opened, edited, then saved.
+    async (page) => {
+      await open(page, new File(['előre 10'], 'első.logo'));
+      type(page, 'előre 10\nfd 1');
+    },
+  ]) {
+    const storage = fakeStorage();
+    const page = fakePage({ storage });
+    init(page.document, page.window);
+    await before(page);
+    const draft = page.editor.value;
+    save(page);
+    page.window.confirmAnswer = false;
+    await open(page, new File(['előre 20'], 'második.logo'));
+    assert.deepEqual(page.window.confirms, [translate('hu', 'openReplace', { name: 'második.logo' })]);
+    assert.equal(page.editor.value, draft, 'no: the program stays');
+    page.timers.advance(2000);
+    page.window.dispatch('pagehide');
+    assert.equal(storedProgram(page), draft, 'no: its saved copy stays');
+  }
+});
+
+test('a typing save still waiting when a file is opened does not overwrite the opened program', async () => {
+  for (const file of [new File(['előre 10'], 'csiga.logo'), slowFile('lassú.logo', 'előre 10')]) {
+    const storage = fakeStorage();
+    const page = fakePage({ storage });
+    init(page.document, page.window);
+    type(page, 'fd 1');
+    page.timers.advance(100);
+    if (file instanceof File) {
+      await open(page, file);
+    } else {
+      // The typing save is still waiting while the file is read.
+      const opening = choose(page, file.file);
+      file.finish();
+      await opening;
+    }
+    assert.equal(page.editor.value, 'előre 10');
+    page.timers.advance(2000);
+    page.window.dispatch('pagehide');
+    assert.equal(storedProgram(page), 'előre 10');
+    const reloaded = fakePage({ storage });
+    init(reloaded.document, reloaded.window);
+    assert.equal(reloaded.editor.value, 'előre 10');
+  }
+});
+
+test('a file read slowly does not replace what the child typed meanwhile', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const slow = slowFile('lassú.logo', 'előre 100');
+  const opening = choose(page, slow.file);
+  type(page, 'jobbra 90');
+  slow.finish();
+  await opening;
+  assert.equal(page.editor.value, 'jobbra 90');
+  page.timers.advance(2000);
+  assert.equal(storedProgram(page), 'jobbra 90');
+  assert.notEqual(page.status.textContent, translate('hu', 'opened', { name: 'lassú.logo' }));
+  assert.equal(save(page).name, `${strings.hu.defaultName}.logo`, 'the file does not name the next Save');
+});
+
+test('a file read slowly does not replace a file opened after it', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  const slow = slowFile('lassú.logo', 'előre 100');
+  const opening = choose(page, slow.file);
+  await open(page, new File(['hátra 50'], 'gyors.logo'));
+  slow.finish();
+  await opening;
+  assert.equal(page.editor.value, 'hátra 50');
+  assert.equal(storedProgram(page), 'hátra 50');
+  assert.equal(page.status.textContent, translate('hu', 'opened', { name: 'gyors.logo' }));
+  assert.equal(save(page).name, 'gyors.logo');
+});
+
+test('an opened file replaces the program, so the last error no longer selects a line', async () => {
+  const page = fakePage();
+  init(page.document, page.window);
+  type(page, 'fd 10\nfoo 5');
+  page.run.dispatch('click');
+  assert.equal(page.status.getAttribute('tabindex'), '0');
+  await open(page, new File(['előre 20'], 'egyenes.logo'));
+  assert.equal(page.status.getAttribute('tabindex'), null);
+  page.editor.setSelectionRange(1, 1);
+  page.status.dispatch('click');
+  assert.deepEqual([page.editor.selectionStart, page.editor.selectionEnd], [1, 1]);
 });

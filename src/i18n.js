@@ -11,7 +11,8 @@
 // („:{name}”), as the program writes it. Only the list of colour names ({colors}) is not.
 //
 // `languageCode` and `languageName` label the switch button of their own language, so each
-// language is offered in its own words. `{name}` in a string is filled in by translate().
+// language is offered in its own words. `defaultName` names a saved program until a
+// file is opened (Save adds `.logo`). `{name}` in a string is filled in by translate().
 
 export const languages = ['hu', 'en'];
 export const defaultLanguage = 'hu';
@@ -33,6 +34,18 @@ export const strings = {
     languageSwitch: 'Nyelv',
     languageCode: 'HU',
     languageName: 'Magyar',
+    fileActions: 'Fájl',
+    open: 'Megnyitás',
+    openHint: 'Egy program megnyitása fájlból (.logo vagy .txt)',
+    save: 'Mentés',
+    saveHint: 'A program mentése .logo fájlba',
+    defaultName: 'programom',
+    opened: 'Megnyitottam ezt a fájlt: „{name}”.',
+    openWrongType: 'Csak .logo vagy .txt fájlt tudok megnyitni, ez pedig nem az: „{name}”.',
+    openFailed: 'Nem tudtam megnyitni ezt a fájlt: „{name}”.',
+    autosaveFailed: 'A böngésző most nem tudja megőrizni a programodat. Mentsd el .logo fájlba a Mentés gombbal, hogy meglegyen!',
+    openReplace: 'Ha megnyitom ezt a fájlt: „{name}”, a mostani programod eltűnik. Ha nem mentetted el fájlba, elveszik. Megnyissam?',
+    openNotText: 'Ebben a fájlban nem UTF-8 szöveg van, ezért nem nyitottam meg: „{name}”.',
     errorUnexpectedChar: 'Nem értem ezt a jelet: „{char}”.',
     errorUnknownCommand: 'Nem ismerem ezt a parancsot: „{name}”.',
     errorUnknownCommandSuggestion: 'Nem ismerem ezt a parancsot: „{name}”. Erre gondoltál: „{suggestion}”?',
@@ -89,6 +102,18 @@ export const strings = {
     languageSwitch: 'Language',
     languageCode: 'EN',
     languageName: 'English',
+    fileActions: 'File',
+    open: 'Open',
+    openHint: 'Open a program from a file (.logo or .txt)',
+    save: 'Save',
+    saveHint: 'Save the program to a .logo file',
+    defaultName: 'my-program',
+    opened: 'I opened the file “{name}”.',
+    openWrongType: 'I can only open .logo or .txt files, and “{name}” is not one.',
+    openFailed: 'I couldn’t open the file “{name}”.',
+    autosaveFailed: 'Your browser can’t keep your program right now. Use Save to keep a .logo copy of it!',
+    openReplace: 'Opening the file “{name}” replaces your program. If you haven’t saved it to a file, it will be lost. Open it anyway?',
+    openNotText: 'I didn’t open the file “{name}”: it is not UTF-8 text.',
     errorUnexpectedChar: 'I don’t understand the character “{char}”.',
     errorUnknownCommand: 'I don’t know the command “{name}”.',
     errorUnknownCommandSuggestion: 'I don’t know the command “{name}”. Did you mean “{suggestion}”?',

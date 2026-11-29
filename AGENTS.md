@@ -130,6 +130,26 @@ source ─► lexer.js ─► parser.js ─► interpreter.js ─► { turtle, s
   strings start with `error` and a capital (besides `errorAt`): a test checks each belongs
   to a thrown code. A new code, or a new variant, adds its strings in both languages and a
   program making it to `errorCases` in `test/i18n.test.js`.
+- `src/storage.js`: keeping the program, pure (the storage and timers are passed in):
+  `readItem`/`writeItem` (a missing or throwing `localStorage` is nothing stored, never a
+  throw; every `localStorage` access goes through them), `loadProgram(storage, welcome)`
+  (the stored program verbatim, even empty; `welcome` only when no program is stored),
+  `autosaver()` (debounced `save(text)`, `flush()`, `saved(ok)` told after each store), and
+  the file helpers `logoFileName()`, `isProgramFile()` (`.logo`, `.txt`), `baseName()`,
+  `programFromFile(bytes)` (UTF-8, or UTF-16 LE/BE after its BOM, the BOM dropped; `null`
+  when not text in that encoding). `app.js` saves the program only on an edit or an Open
+  (debounced, flushed on `pagehide` and a hidden page), never at load or on a language
+  switch, so an unedited welcome example (`commands[0].example` in the UI language) follows
+  the UI language on the next load. A failing save shows `autosaveFailed` once until a save
+  works again; the save that works clears it if it is still the status. At load a non-empty
+  editor wins over the stored program. Save downloads a UTF-8 blob named after the last
+  opened file, else `defaultName`; a browser never reports whether the download happened, so
+  a Save never counts as a copy kept. Open reads `#open-file` as bytes, drops a read
+  finished after an edit or a later choice (`readCount`), and asks
+  `window.confirm(openReplace)` before replacing a non-empty program that is not a welcome
+  example nor `editor.value` as it was after the last Open (a textarea turns CRLF and CR
+  into LF, and so does the fake editor in `test/app.test.js`); the opened program is saved
+  at once, replacing a typing save still waiting.
 - `src/turtle.js`: turtle state (`x`, `y`, `heading`, `visible`, `penDown`, `penColor`,
   `penSize`) and moves. `src/errors.js`: `LogoError`, whose `message` is `errorMessage('en')`.
 - `src/render.js` and `src/app.js`: the only modules that touch the DOM. `app.js` exports

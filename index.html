@@ -25,7 +25,14 @@
 
     <main class="workspace">
       <section class="pane editor-pane">
-        <label for="editor" class="pane-title" data-i18n="editorTitle"></label>
+        <div class="pane-header">
+          <label for="editor" class="pane-title" data-i18n="editorTitle"></label>
+          <div class="file-actions" role="group" data-i18n-aria-label="fileActions">
+            <button id="open" type="button" data-i18n="open" data-i18n-title="openHint"></button>
+            <button id="save" type="button" data-i18n="save" data-i18n-title="saveHint"></button>
+            <input id="open-file" type="file" accept=".logo,.txt,text/plain" hidden />
+          </div>
+        </div>
         <textarea
           id="editor"
           spellcheck="false"

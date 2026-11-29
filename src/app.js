@@ -9,9 +9,26 @@ import { defaultLanguage, errorMessage, languages, translate } from './i18n.js';
 import { run } from './interpreter.js';
 import { seededRandom } from './random.js';
 import { render } from './render.js';
+import {
+  autosaver,
+  baseName,
+  isProgramFile,
+  loadProgram,
+  logoFileName,
+  programFromFile,
+  readItem,
+  writeItem,
+} from './storage.js';
 
 // Where the UI language choice is kept in localStorage.
 const languageKey = 'vibedLogo.language';
+
+// How long the typing must pause before the program is saved, in milliseconds.
+const saveDelay = 500;
+
+// How long a saved file's blob URL is kept after its download starts, in milliseconds: a
+// browser may still be reading it a while after the click.
+const downloadKeep = 40000;
 
 // A new seed for a Run's random numbers: a whole number from 0 up to 2^32 - 1.
 const randomSeed = () => Math.floor(Math.random() * 2 ** 32);
@@ -23,21 +40,30 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   const status = document.getElementById('status');
   const output = document.getElementById('output');
   const languageButtons = [...document.querySelectorAll('[data-lang]')];
+  const openButton = document.getElementById('open');
+  const saveButton = document.getElementById('save');
+  const fileInput = document.getElementById('open-file');
 
-  // The UI language is the stored choice, else Hungarian. localStorage may be missing or
-  // refuse access (private mode, blocked storage); then a choice lasts until the reload.
-  let language = defaultLanguage;
+  // localStorage may be missing or refuse access (private mode, blocked storage): then the
+  // language choice and the program last until the reload. Reading the property may throw
+  // too.
+  let storage = null;
   try {
-    const stored = window.localStorage?.getItem(languageKey);
-    if (languages.includes(stored)) language = stored;
+    storage = window.localStorage;
   } catch {
-    // Keep the default.
+    // Nothing is kept.
   }
+
+  // The UI language is the stored choice, else Hungarian.
+  const storedLanguage = readItem(storage, languageKey);
+  let language = languages.includes(storedLanguage) ? storedLanguage : defaultLanguage;
   const text = (key, params) => translate(language, key, params);
 
-  // The starter program is the example of the first command in the table, in the UI
-  // language.
-  if (editor.value.trim() === '') editor.value = commands[0].example[language];
+  // A program the browser kept in the editor stays; else the saved program, else the
+  // welcome example: the example of the first command in the table, in the UI language.
+  // Only an edit saves the program, so an unedited welcome example is in the UI language of
+  // the next load too, and a language switch, which never changes the editor, saves nothing.
+  if (editor.value.trim() === '') editor.value = loadProgram(storage, commands[0].example[language]);
 
   // The fence is the visible canvas: its CSS size is the run's bounds, in Logo steps.
   // When the size changes, the program that was run is run again inside the new fence.
@@ -109,8 +135,99 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   }
   // An edit may move the lines, so the line of the last run's error is no longer known:
   // the message stays, but no longer selects a line until the next Run.
+  // Every edit is saved once the typing pauses, and at once when the page is left or
+  // hidden (a closed tab or a phone switching apps may never run the timer).
+  // A save that fails (no storage, or a full or refusing one) would bring an older program
+  // back on the next load: the child is told to save a file, once until a save works again.
+  // A save that works then takes the warning away, unless another message has replaced it.
+  let saveFailed = false;
+  const saveFailedMessage = () => text('autosaveFailed');
+  const saver = autosaver(storage, {
+    delay: saveDelay,
+    setTimeout: (callback, delay) => window.setTimeout(callback, delay),
+    clearTimeout: (id) => window.clearTimeout(id),
+    saved(ok) {
+      if (!ok && !saveFailed) showStatus(saveFailedMessage, true, null);
+      if (ok && message === saveFailedMessage) showStatus(() => text('hint'), false, null);
+      saveFailed = !ok;
+    },
+  });
+  // Each edit and each file chosen counts one more, so a file read that was started before
+  // one knows it came too late (see Open).
+  let readCount = 0;
   editor.addEventListener('input', () => {
+    readCount++;
     if (errorLine) showStatus(message, isError, null);
+    saver.save(editor.value);
+  });
+  window.addEventListener('pagehide', saver.flush);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saver.flush();
+  });
+
+  // Save downloads the program as a UTF-8 text file, named after the file last opened, else
+  // by the default name in the UI language. A browser never says whether the download was
+  // made or cancelled, so a Save does not count as a copy kept in a file: only `opened`,
+  // the program as the editor holds it after the last Open, is known to be in one.
+  let fileName = null;
+  let opened = null;
+  saveButton.addEventListener('click', () => {
+    const blob = new window.Blob([editor.value], { type: 'text/plain;charset=utf-8' });
+    const url = window.URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = logoFileName(fileName ?? text('defaultName'), text('defaultName'));
+    link.click();
+    window.setTimeout(() => window.URL.revokeObjectURL(url), downloadKeep);
+  });
+
+  // Open asks for a file; a .logo or .txt file replaces the program in the editor and is
+  // saved at once. Another kind of file, one that cannot be read, or one that is not text in
+  // UTF-8 (or UTF-16 with a byte order mark) changes nothing; so does a file whose reading
+  // ends after an edit or after another file was chosen, or one the child says not to open
+  // over a program that may not be kept in a file.
+  openButton.addEventListener('click', () => fileInput.click());
+  fileInput.addEventListener('change', async () => {
+    const [file] = fileInput.files;
+    // Cleared, so choosing the same file again is a change too.
+    fileInput.value = '';
+    if (!file) return;
+    const read = ++readCount;
+    const { name } = file;
+    if (!isProgramFile(name)) {
+      showStatus(() => text('openWrongType', { name }), true, null);
+      return;
+    }
+    let program;
+    try {
+      program = programFromFile(await file.arrayBuffer());
+    } catch {
+      program = undefined;
+    }
+    // A slow read must not replace what the child typed, or a file opened, meanwhile.
+    if (read !== readCount) return;
+    if (program === undefined) {
+      showStatus(() => text('openFailed', { name }), true, null);
+      return;
+    }
+    if (program === null) {
+      showStatus(() => text('openNotText', { name }), true, null);
+      return;
+    }
+    // The program in the editor, and its only copy in localStorage, would be lost: unless it
+    // is empty, the welcome example or the file last opened, the child says whether to open
+    // the file.
+    const draft = editor.value;
+    const kept = draft.trim() === '' || draft === opened || languages.some((lang) => draft === commands[0].example[lang]);
+    if (!kept && !window.confirm(text('openReplace', { name }))) return;
+    editor.value = program;
+    opened = editor.value;
+    fileName = baseName(name);
+    showStatus(() => text('opened', { name }), false, null);
+    // Saved at once, as the editor holds it: this replaces a typing save still waiting, so
+    // the old program never overwrites it. A failing save then says so instead.
+    saver.save(editor.value);
+    saver.flush();
   });
   status.addEventListener('click', selectErrorLine);
   status.addEventListener('keydown', (event) => {
@@ -163,11 +280,7 @@ export function init(document, window, { newSeed = randomSeed } = {}) {
   for (const button of languageButtons) {
     button.addEventListener('click', () => {
       language = button.getAttribute('data-lang');
-      try {
-        window.localStorage?.setItem(languageKey, language);
-      } catch {
-        // Not stored: the choice lasts until the reload.
-      }
+      writeItem(storage, languageKey, language);
       showLanguage();
     });
   }
